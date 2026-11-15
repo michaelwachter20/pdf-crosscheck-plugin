@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pdf-crosscheck-plugin"
+version = "0.1.0"
+description = "Reads a PDF with every reader and OCR engine that fits the computer, cross-checks them word by word, and writes Markdown"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12"
+# The light engines that come as Python packages. The others (Tesseract, PdfCraft, and the ones added later) are
+# programs of their own, found where they are installed.
+dependencies = [
+  "pdfplumber>=0.11,<0.12",
+  "pypdfium2>=4.30,<6",
+  "pillow>=10",
+]
+classifiers = ["Operating System :: Microsoft :: Windows", "Programming Language :: Python :: 3.12"]
+
+[project.scripts]
+pdf-crosscheck = "pdf_crosscheck.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

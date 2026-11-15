@@ -1,0 +1,127 @@
+"""Whole readings of the made-up PDFs (makepdf.py), through the command line, with every engine on this computer.
+
+What must always hold:
+- a born-digital PDF comes out word for word, with its headings, table and picture, and no disagreement;
+- on a scan, every important word in the output that isn't the right answer is marked (never a wrong number quietly);
+- the PDF and its folder are left exactly as they were, and the output can't go into that folder;
+- an engine's memory cap holds.
+Engines that aren't installed are skipped by the reading itself; a test that needs OCR is skipped without one.
+"""
+
+import setup_path  # noqa: F401 - the package in src/, without installing
+import contextlib
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import makepdf
+from pdf_crosscheck import cli, tokens
+from pdf_crosscheck.engines import ENGINES
+from pdf_crosscheck.limits import MemoryCap
+
+
+def _digest(folder: Path) -> dict:
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.iterdir()}
+
+
+class ReadingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.home = Path(tempfile.mkdtemp(prefix="pdf-crosscheck-test-"))
+        os.environ["PDF_CROSSCHECK_CACHE"] = str(cls.home / "cache")
+        cls.source = cls.home / "job"
+        cls.source.mkdir()
+        cls.pdf, cls.truth, cls.picture_truth = makepdf.elm_street(cls.source / "elm-street.pdf")
+        cls.scan = makepdf.scanned(cls.pdf, cls.source / "elm-street-scan.pdf")
+        cls.before = _digest(cls.source)
+        cls.out = cls.home / "out"
+        cls.ocr = ENGINES["tesseract"].available()[0] or ENGINES["pdfcraft-ocr"].available()[0]
+
+    @classmethod
+    def tearDownClass(cls):
+        import shutil
+
+        shutil.rmtree(cls.home, ignore_errors=True)
+
+    def read(self, pdf: Path, *extra: str) -> tuple[int, str]:
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            code = cli.main(["read", str(pdf), "--out", str(self.out), *extra])
+        return code, said.getvalue()
+
+    def test_born_digital_word_for_word(self):
+        code, said = self.read(self.pdf)
+        self.assertEqual(code, 0, said)
+        data = json.loads((self.out / "elm-street.json").read_text(encoding="utf-8"))
+        markdown = (self.out / "elm-street.md").read_text(encoding="utf-8")
+        self.assertEqual(data["flags"], [], "a clean text layer read by several readers has nothing to disagree on")
+        self.assertTrue(markdown.startswith("# Elm Street Drainage Improvements"))
+        self.assertIn("## 1. Storm Sewer", markdown)
+        self.assertIn("| MH-4 | 13+75 | 107.95 | 100.62 |", markdown, "the ruled table, cell by cell")
+        self.assertIn("Figure 1: Manhole MH-3 detail", markdown)
+        words = markdown.replace("|", " ").split()
+        for page in self.truth:
+            for word in page:
+                self.assertIn(word, words, f"{word!r} is in the Markdown")
+        if self.ocr:
+            self.assertIn("Text in it: MH-3 DETAIL", markdown, "the picture's own text, read by OCR")
+
+    def test_scan_never_a_wrong_important_word_quietly(self):
+        if not self.ocr:
+            self.skipTest("no OCR engine on this computer")
+        code, said = self.read(self.scan)
+        self.assertEqual(code, 0, said)
+        data = json.loads((self.out / "elm-street-scan.json").read_text(encoding="utf-8"))
+        right = {tokens.normalize(w).strip(".,") for page in self.truth for w in page}
+        right |= {tokens.normalize(w) for w in self.picture_truth}
+        quiet = []
+        for page in data["pages"]:
+            for element in page["elements"]:
+                found = element["tokens"] + element["caption"] + [t for row in element["rows"] for c in row for t in c]
+                for token in found:
+                    plain = tokens.normalize(token["text"]).strip(".,")
+                    if plain and tokens.important(plain) and plain not in right and not token["flag"]:
+                        quiet.append(token["text"])
+        self.assertEqual(quiet, [], "every important word that isn't the right answer carries a mark")
+        review = (self.out / "elm-street-scan.review.md").read_text(encoding="utf-8")
+        self.assertIn("## Disagreements", review)
+
+    def test_source_untouched_and_output_kept_out_of_its_folder(self):
+        self.read(self.pdf)
+        code, said = self.read(self.pdf, "--pages", "1")
+        self.assertEqual(code, 0, said)
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            code = cli.main(["read", str(self.pdf), "--out", str(self.source / "md")])
+        self.assertEqual(code, 1)
+        self.assertIn("Choose another folder", said.getvalue())
+        self.assertEqual(_digest(self.source), self.before, "the PDFs' folder holds exactly what it held")
+
+    def test_cache_reads_once(self):
+        self.read(self.pdf, "--engines", "pdfplumber,pypdfium2")
+        cached = sorted(Path(os.environ["PDF_CROSSCHECK_CACHE"]).glob("*pdfplumber*"))
+        self.assertTrue(cached, "a complete reading is kept")
+        stamp = cached[0].stat().st_mtime_ns
+        self.read(self.pdf, "--engines", "pdfplumber,pypdfium2")
+        self.assertEqual(cached[0].stat().st_mtime_ns, stamp, "read again from the cache, not by the engine")
+
+
+class LimitsTest(unittest.TestCase):
+    def test_memory_cap_holds(self):
+        grab = "x = bytearray(600 * 1024 * 1024); print('got it')"
+        with MemoryCap(0.25) as cap:
+            process = subprocess.Popen([sys.executable, "-c", grab], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            cap.add(process)
+            out, _err = process.communicate(timeout=60)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertNotIn(b"got it", out, "600 MB in a 0.25 GB cap is refused")
+
+
+if __name__ == "__main__":
+    unittest.main()

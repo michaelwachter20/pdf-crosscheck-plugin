@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+*.log
+# Documents never belong here: test PDFs are made by tests/makepdf.py at test time.
+*.pdf
+*.PDF
+*.png
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+# Outputs of a reading.
+*.review.md
+out/
+work/

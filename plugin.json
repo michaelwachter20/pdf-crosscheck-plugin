@@ -1,0 +1,27 @@
+{
+  "name": "pdf-crosscheck-plugin",
+  "title": "PDF Crosscheck",
+  "version": "0.1.0",
+  "description": "Reads a PDF with every PDF reader and OCR engine on this computer, one at a time, cross-checks them word by word, and writes it as Markdown with a review of every disagreement.",
+  "analyzer": ">=0.3.5",
+  "python": ".venv/Scripts/python.exe",
+  "pages": [
+    {"key": "pdf-crosscheck-read", "title": "Read a PDF thoroughly",
+     "what": "Reads one PDF with every engine, compares them word by word, and writes a Markdown copy (headings, tables, pictures) and a review of every place they disagreed. The PDF is only read; the files go into the folder you choose, never next to it.",
+     "module": "pdf_crosscheck", "command": "read", "job": "none", "long": true, "stop": "kill", "button": "Read it",
+     "fields": [
+       {"name": "pdf", "label": "The PDF", "kind": "file", "required": true},
+       {"option": "--out", "label": "Where the Markdown goes", "kind": "folder",
+        "help": "Empty: Documents\\PDF Crosscheck. Not the PDF's own folder."},
+       {"option": "--pages", "label": "Only these pages", "kind": "text", "more": true, "help": "For example 1-3,7. Empty: all."},
+       {"option": "--fast", "label": "Don't OCR pages that have clean text", "kind": "tick", "more": true},
+       {"option": "--engines", "label": "Only these engines", "kind": "text", "more": true,
+        "help": "Separated by commas, as PDF engines on this computer names them. Empty: all."},
+       {"option": "--no-marks", "label": "Leave the [?n] marks out of the Markdown", "kind": "tick", "more": true},
+       {"option": "--again", "label": "Read again, not from what was kept", "kind": "tick", "more": true}
+     ]},
+    {"key": "pdf-crosscheck-engines", "title": "PDF engines on this computer",
+     "what": "Which PDF readers and OCR engines are installed and ready, which family each votes for, and this computer's memory.",
+     "module": "pdf_crosscheck", "command": "engines", "job": "none", "button": "Show"}
+  ]
+}

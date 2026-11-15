@@ -1,0 +1,105 @@
+"""The vote, on made-up readings: agreement, important words, families, abstaining, spacing, order, insertions."""
+
+import setup_path  # noqa: F401 - the package in src/, without installing
+import doctest
+import unittest
+
+from pdf_crosscheck import align, compose, model, pdfinfo, tokens
+from pdf_crosscheck.align import Voter, vote
+from pdf_crosscheck.engines import tesseract
+
+
+def load_tests(loader, tests, ignore):
+    for module in (align, compose, model, pdfinfo, tokens, tesseract):
+        tests.addTests(doctest.DocTestSuite(module))
+    return tests
+
+
+def v(engine, text, family=None, weight=1.0, placed=True):
+    return Voter(engine, family or engine, weight, text.split(), placed=placed)
+
+
+def chosen(segments):
+    return " ".join(w for s in segments for w in s.chosen)
+
+
+class VoteTest(unittest.TestCase):
+    def test_unanimous(self):
+        segs = vote(v("a", "MH-3 at STA 12+50"), [v("b", "MH-3 at STA 12+50"), v("c", "MH-3 at STA 12+50")])
+        self.assertEqual(chosen(segs), "MH-3 at STA 12+50")
+        self.assertTrue(all(s.agreement == 1.0 and not s.flagged for s in segs))
+
+    def test_two_families_must_agree_on_an_important_word(self):
+        segs = vote(v("a", "STA 13+75 to"), [v("b", "STA 13475 to")])
+        number = next(s for s in segs if s.readings["b"] == "13475")
+        self.assertTrue(number.flagged and number.important, "a 50/50 split on a station is never accepted quietly")
+        self.assertFalse(next(s for s in segs if s.chosen == ["STA"]).flagged)
+
+    def test_one_odd_reader_of_four_is_outvoted(self):
+        segs = vote(v("a", "shall not backfill"), [v("b", "shall not backfill"), v("c", "shall not backfill"),
+                                                   v("d", "shall backfill")])
+        self.assertEqual(chosen(segs), "shall not backfill")
+        self.assertFalse(any(s.flagged for s in segs), "3 of 4 families agree: accepted")
+
+    def test_one_dissent_of_three_on_an_important_word_is_flagged(self):
+        segs = vote(v("a", "shall not backfill"), [v("b", "shall not backfill"), v("c", "shall backfill")])
+        self.assertTrue(any(s.flagged and "not" in s.readings["a"] for s in segs))
+
+    def test_a_family_votes_once(self):
+        # pdfplumber and pdfminer are one family: their agreement is one vote against PDFium's.
+        segs = vote(v("pdfplumber", "EL 101.25", "pdfminer"),
+                    [v("pdfminer", "EL 101.25", "pdfminer"), v("pypdfium2", "EL 101.26", "pdfium")])
+        number = next(s for s in segs if "101.25" in s.readings["pdfplumber"])
+        self.assertEqual(number.families, 2)
+        self.assertTrue(number.flagged)
+
+    def test_light_ocr_cant_outvote_a_clean_text_layer(self):
+        segs = vote(v("pdfplumber", "Class III pipe", "pdfminer"),
+                    [v("pypdfium2", "Class III pipe", "pdfium"), v("pdfcraft", "Class III pipe"),
+                     v("tesseract", "Class Ill pipe", weight=0.3), v("pdfcraft-ocr", "Class 111 pipe", weight=0.3)])
+        self.assertEqual(chosen(segs), "Class III pipe")
+        self.assertFalse(any(s.flagged for s in segs), "3.0 against two 0.3 votes: agreement 0.83")
+
+    def test_spacing_alone_is_no_disagreement(self):
+        segs = vote(v("a", "STA 12+50 back fill"), [v("b", "STA 12 + 50 backfill"), v("c", "STA 12+50 backfill")])
+        self.assertFalse(any(s.flagged for s in segs))
+
+    def test_thin_reading_abstains(self):
+        long = "the contractor shall not backfill until the inspector approves the bedding " * 3
+        segs = vote(v("a", long), [v("b", long), v("c", "x")])
+        self.assertTrue(all("c" not in s.readings for s in segs), "a reader with almost nothing has no say")
+
+    def test_reader_without_positions_agrees_in_its_own_order(self):
+        rows = "Structure Station Rim MH-3 12+50 108.40 MH-4 13+75 107.95"
+        by_column = "Structure MH-3 MH-4 Station 12+50 13+75 Rim 108.40 107.95"
+        segs = vote(v("pdfplumber", rows, "pdfminer"),
+                    [v("pypdfium2", rows, "pdfium"), v("pdfcraft", by_column, placed=False)])
+        self.assertEqual(chosen(segs), rows)
+        self.assertFalse(any(s.flagged for s in segs), "the same words in column order are the same reading")
+
+    def test_order_never_makes_a_winner(self):
+        # Without positions a reader may join the winner, but its own reading can't win by being nearby elsewhere.
+        segs = vote(v("a", "EL 101.25 and 101.52"), [v("b", "EL 101.52 and 101.52"),
+                                                    v("c", "EL 101.52 and 101.25", placed=False)])
+        first = next(s for s in segs if (s.start, s.end) == (1, 2))
+        self.assertTrue(first.flagged or first.chosen == ["101.25"])
+
+    def test_insertions(self):
+        segs = vote(v("a", "Elm Street Improvements"), [v("b", "Elm Street Drainage Improvements"),
+                                                        v("c", "Elm Street Drainage Improvements")])
+        self.assertEqual(chosen(segs), "Elm Street Drainage Improvements", "a word the pivot missed is kept")
+        segs = vote(v("a", "Elm Street Improvements"), [v("b", "Elm Street Improvements"),
+                                                        v("c", "Elm Street Drainage Improvements")])
+        self.assertEqual(chosen(segs), "Elm Street Improvements", "one reader's extra word is outvoted")
+
+
+class TokenTest(unittest.TestCase):
+    def test_important(self):
+        for word in ("12+50", "101.25", '24"', "not", "RFI-12", "95%", "C-101"):
+            self.assertTrue(tokens.important(word), word)
+        for word in ("pipe", "Street", "the", "concrete"):
+            self.assertFalse(tokens.important(word), word)
+
+
+if __name__ == "__main__":
+    unittest.main()
