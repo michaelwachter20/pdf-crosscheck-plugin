@@ -29,6 +29,16 @@ class VoteTest(unittest.TestCase):
         self.assertEqual(chosen(segs), "MH-3 at STA 12+50")
         self.assertTrue(all(s.agreement == 1.0 and not s.flagged for s in segs))
 
+    def test_pivot_garbage_outvoted_by_others_who_agree(self):
+        # The pivot made garbage of a shaded table row, too long to line up (more than LOST_SPAN words); three other
+        # families read it alike, so they vote there instead of sitting it out.
+        before, after = "Structure MH-3 MH-4 Station 12+50 13+75", "101.25 100.62 Pipe size"
+        right = "Rim elevation (ft) 108.40 107.95 Invert elevation (ft)"
+        segs = vote(v("a", f"{before} rlm elevaton nn 40 an hen vie o elevatn {after}"),
+                    [v("b", f"{before} {right} {after}"), v("c", f"{before} {right} {after}"),
+                     v("d", f"{before} Rim elevaton (ft) 108.40 107.95 Invert elevation (ft) {after}")])
+        self.assertEqual(chosen(segs), f"{before} {right} {after}")
+
     def test_two_families_must_agree_on_an_important_word(self):
         segs = vote(v("a", "STA 13+75 to"), [v("b", "STA 13475 to")])
         number = next(s for s in segs if s.readings["b"] == "13475")

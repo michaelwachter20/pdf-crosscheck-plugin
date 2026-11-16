@@ -35,6 +35,11 @@ words where every reader differs somewhere; decided whole, the heaviest reader's
 flagged stretch of REVOTE_WORDS or more is voted on again among the readings of that stretch alone, word by word, and
 kept that way when that leaves fewer words marked.
 
+**When the picture says otherwise.** On a text page the text layer carries the vote, but a font can map its glyphs
+to the wrong characters ("(" stored as "1", so "n(n - 1)" reads "n1n - 1" in every text reader alike). When three
+or more OCR families read the page's picture and all agree on something the text layer's winner isn't, the place
+is marked (not changed): the review shows both.
+
 **Punctuation on words.** For a word without digits, a full stop, comma or quote around it doesn't split the vote
 ("expression," and "expression." are one reading; the most shared spelling is written). A number keeps its marks:
 45' and 45" are different numbers.
@@ -42,7 +47,9 @@ kept that way when that leaves fewer words marked.
 **A reader that can't be lined up** over a long stretch (more than LOST_SPAN words that match nothing, as when it
 read two pages of a book straight across while the others read one page then the other) sits that stretch out
 instead of voting on it: otherwise its one long mismatch would join every word there into one segment, and nothing
-the others agree on could be accepted.
+the others agree on could be accepted. Unless the pivot is the odd one: when readers of two or more other families
+can't line up with the pivot over the same stretch but read it alike among themselves (a shaded table row the pivot
+made garbage of), they vote on it after all, and outvote the pivot there.
 """
 
 from __future__ import annotations
@@ -74,6 +81,7 @@ class Voter:
     words: list[str]                       # the engine's own spelling, in its order
     norm: list[str] = field(default_factory=list)
     placed: bool = True                    # False: the engine doesn't say where its words are (its order is its own)
+    ocr: bool = False                      # it read the page's picture (on a text page its vote is light)
 
     def __post_init__(self):
         if not self.norm:
@@ -144,6 +152,34 @@ def _maps(pivot: list[str], other: list[str], n: int):
     return before, after, inside, inserts, lost
 
 
+def _rejoin_agreeing(maps: dict, others: list[Voter], alike: float = 0.6) -> None:
+    """Take back into the vote each lost stretch that readers of two or more families read alike (see the module's
+    description): it then counts as an ordinary replaced stretch. Changes `maps` in place."""
+    stretches = []          # (engine, family, i1, i2, its words there)
+    for v in others:
+        before, after, _inside, _inserts, lost = maps[v.engine]
+        for i1, i2 in lost:
+            j1, j2 = after[i1], before[i2]
+            if j1 is not None and j2 is not None and j2 > j1:
+                stretches.append((v.engine, v.family, i1, i2, v.norm[j1:j2]))
+    rejoin = set()
+    for engine, family, i1, i2, words in stretches:
+        families = {family}
+        for other, other_family, k1, k2, other_words in stretches:
+            if other_family in families or min(i2, k2) - max(i1, k1) <= 0 and not (i1 == i2 == k1 == k2):
+                continue
+            if SequenceMatcher(None, words, other_words, autojunk=False).ratio() >= alike:
+                families.add(other_family)
+        if len(families) >= 2:
+            rejoin.add((engine, i1, i2))
+    for engine, i1, i2 in rejoin:
+        _before, _after, inside, inserts, lost = maps[engine]
+        lost.remove((i1, i2))
+        inside.update(range(i1 + 1, i2))
+        if i1 == i2:
+            inserts.add(i1)
+
+
 def _sits_out(lost: list[tuple[int, int]], a: int, b: int) -> bool:
     """True when the segment [a, b) (or the insertion at a, when a == b) lies in one of the reader's lost stretches."""
     return any(i1 <= a and b <= i2 and (b > a or i1 < a < i2) for i1, i2 in lost)
@@ -155,6 +191,7 @@ def vote(pivot: Voter, others: list[Voter], depth: int = 0) -> list[Segment]:
     region_families = len({v.family for v in [pivot, *others]})
     n = len(pivot.norm)
     maps = {v.engine: _maps(pivot.norm, v.norm, n) for v in others}
+    _rejoin_agreeing(maps, others)
     cuts = [p for p in range(n + 1) if p in (0, n) or not any(p in m[2] for m in maps.values())]
     pieces: list[tuple[int, int, dict[str, tuple[list[str], list[str]]]]] = []
     def span(v: Voter, a: int, b: int, start: list, end: list):
@@ -325,7 +362,11 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
     speaker = max(backers, key=lambda e: (not _GLUE.search(" ".join(spans[e][1])),
                                           spellings.count(tuple(spans[e][1])), voters[e].weight, e == pivot))
     readings = {e: " ".join(spans[e][0]) for e in voters}
-    is_important = any(tokens.important(w) for e in best_of_family.values() for w in spans[e][1])
+    # Whether a place holds an important word: on a page with a text layer, by the text layer's readings and the
+    # winner (one OCR engine reading "III" as "111" doesn't make it a number); on a scan, by every reading.
+    judges = [e for e in best_of_family.values() if not voters[e].ocr] or list(best_of_family.values())
+    is_important = (any(tokens.important(w) for e in judges for w in spans[e][1])
+                    or any(tokens.important(w) for w in spans[speaker][1]))
     families = len(best_of_family)
     # A broad majority stands even under the share: three or more families read the same, and no other reading has
     # more than one behind it (four OCR engines read "92°"; one read "920", one "92?").
@@ -334,5 +375,10 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
         behind[key] = behind.get(key, 0) + 1
     broad = behind[winner] >= BROAD and all(n <= 1 for k, n in behind.items() if k != winner)
     flagged = families > 1 and not broad and agreement < (AGREE_IMPORTANT if is_important else AGREE)
+    ocr_keys = {keys[e] for e in keys if voters[e].ocr}
+    ocr_families = sum(1 for e in keys if voters[e].ocr)
+    if (not flagged and ocr_families >= BROAD and len(ocr_keys) == 1 and winner not in ocr_keys
+            and all(not voters[e].ocr for e in keys if keys[e] == winner)):
+        flagged = True
     return Segment(a, b, list(spans[speaker][0]), agreement, readings, families, is_important, flagged, speaker,
                    (spans[speaker][2], spans[speaker][3]))

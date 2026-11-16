@@ -75,6 +75,20 @@ class ReadingTest(unittest.TestCase):
             figure = next(e for p in data["pages"] for e in p["elements"] if e["kind"] == "figure")
             self.assertTrue(figure["description"], "Florence-2 describes the picture")
 
+    def test_page_on_a_larger_sheet(self):
+        """A printed book's PDF: the page is the crop box of a larger sheet, a printer's note in the margin. Every
+        engine is put in the crop box's frame, so the table still comes out cell by cell and the note is gone."""
+        sheet = self.home / "sheet"
+        sheet.mkdir(exist_ok=True)
+        pdf, truth, _picture = makepdf.elm_street(sheet / "elm-street-sheet.pdf", margin=40)
+        code, said = self.read(pdf)
+        self.assertEqual(code, 0, said)
+        markdown = (self.out / "elm-street-sheet.md").read_text(encoding="utf-8")
+        self.assertNotIn("ELM_STREET_SPEC", markdown, "the printer's note outside the page isn't read")
+        self.assertIn("| MH-4 | 13+75 | 107.95 | 100.62 |", markdown)
+        data = json.loads((self.out / "elm-street-sheet.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["flags"], [], "every engine agrees once they share one frame")
+
     def test_scan_never_a_wrong_important_word_quietly(self):
         if not self.ocr:
             self.skipTest("no OCR engine on this computer")

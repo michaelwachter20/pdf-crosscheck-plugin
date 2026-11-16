@@ -60,7 +60,8 @@ def cmd_read(args) -> int:
         kinds = {k: sum(1 for i in infos if i.kind == k) for k in ("text", "mixed", "scan")}
         print(f"{pdf.name}: {len(pages)} page{'s' if len(pages) != 1 else ''} "
               f"({', '.join(f'{n} {k}' for k, n in kinds.items() if n)}).", flush=True)
-        reading = plan.make(wanted, infos, fast=args.fast)
+        reading = plan.make(wanted, infos, fast=args.fast, kept=None if args.again else
+                            lambda engine, pages: runner.cached(engine, digest, pages) is not None)
         print(f"Plan: {reading.describe()}", flush=True)
         for step in reading.steps:
             how = (f"{step.processes} processes" if step.processes > 1 else
@@ -179,6 +180,48 @@ def _version(name: str, said: str) -> str:
     return found.group(0) if found else said[:16]
 
 
+def cmd_bench(args) -> int:
+    """Read every PDF in a folder that has its right answer beside it (NAME.truth.txt), and score each (bench.py)."""
+    import contextlib
+    import io
+    import json
+
+    from . import bench
+
+    folder = Path(args.folder)
+    out = Path(args.out) if args.out else default_out() / "Bench readings"
+    pdfs = sorted(p for p in folder.glob("*.pdf") if p.with_suffix(".truth.txt").is_file())
+    if not pdfs:
+        print(f"No PDF in {folder} has its right answer beside it (NAME.truth.txt).")
+        return 1
+    print(f"{'PDF':14} {'right words':>12} {'best engine':>20} {'wrong, marked':>14} {'wrong, unmarked':>16} "
+          f"{'of them important':>18} {'marks':>6}")
+    worst = 0
+    for pdf in pdfs:
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            code = main(["read", str(pdf), "--out", str(out)])
+        if code:
+            print(f"{pdf.stem:14} couldn't be read: {said.getvalue().strip().splitlines()[-1:]}")
+            continue
+        md = (out / f"{pdf.stem}.md").read_text(encoding="utf-8")
+        data = json.loads((out / f"{pdf.stem}.json").read_text(encoding="utf-8"))
+        digest = runner.sha256(pdf)[:24]
+        engine_words = {}
+        for name in data.get("engines", {}):
+            kept = sorted(runner.cache_folder().glob(f"{digest}-{name}-*.json"), key=lambda f: f.stat().st_mtime)
+            if kept:
+                reading = json.loads(kept[-1].read_text(encoding="utf-8"))
+                engine_words[name] = [w["text"] for page in reading.get("pages", []) for w in page.get("words", [])]
+        got = bench.score(pdf.with_suffix(".truth.txt").read_text(encoding="utf-8"), md, data, engine_words)
+        worst = max(worst, got["important_unmarked"])
+        print(f"{pdf.stem:14} {got['right']:>11.1%} {got['best']:>8.1%} {got['best_engine'][:11]:>11} "
+              f"{got['marked']:>14} {got['unmarked']:>16} {got['important_unmarked']:>18} {got['flags']:>6}")
+        if args.verbose and got["quiet"]:
+            print(f"{'':14} not marked: {' '.join(got['quiet'])}")
+    return 1 if worst else 0
+
+
 def cmd_install(args) -> int:
     from . import install
 
@@ -207,6 +250,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--plan", action="store_true", help="only say which engines would run, how, and how long")
     p.set_defaults(run=cmd_read)
     sub.add_parser("engines", help="the engines on this computer").set_defaults(run=cmd_engines)
+    p = sub.add_parser("bench", help="read and score every PDF in a folder that has its right answer (NAME.truth.txt)")
+    p.add_argument("folder")
+    p.add_argument("--out", help="where the readings go (default: Bench readings beside the default output)")
+    p.add_argument("--verbose", action="store_true", help="also list the wrong words that weren't marked")
+    p.set_defaults(run=cmd_bench)
     p = sub.add_parser("install", help="list the engine parts that are missing; --yes installs them")
     p.add_argument("--yes", action="store_true", help="download and install them (about 4 GB when all are missing)")
     p.set_defaults(run=cmd_install)

@@ -6,7 +6,8 @@ page; OCR engines the scans and the pages with pictures, and the text pages too 
 page; the picture describer only pages with pictures.
 
 **How many at once.** Light engines run side by side while there is memory for them (each needs its `min_free_gb`
-free, and MARGIN_GB stays for everything else) and a core free for each; a heavy engine (a PyTorch model) runs alone,
+free, and MARGIN_GB stays for everything else; engines already running count at their `min_free_gb`, measured
+against what was free before any started, since one just started hasn't loaded its models yet) and a core free for each; a heavy engine (a PyTorch model) runs alone,
 with every core. A `split` engine (one single-threaded page at a time) on a long PDF gets several processes, one per
 core it can have, each with its own share of the pages. Engines that thread themselves (ONNX, PyTorch) are told how
 many cores they may use. Free memory is looked at again before each start, so Project Analyzer reading a job at the
@@ -71,8 +72,11 @@ def pages_for(engine: Engine, infos: list[PageInfo], fast: bool) -> list[int]:
     return []
 
 
-def make(names: list[str], infos: list[PageInfo], fast: bool = False, here: machine.Machine | None = None) -> Plan:
-    """The plan for reading these pages with these engines on this computer (see the module's description)."""
+def make(names: list[str], infos: list[PageInfo], fast: bool = False, here: machine.Machine | None = None,
+         kept=None) -> Plan:
+    """The plan for reading these pages with these engines on this computer (see the module's description).
+    `kept(engine, pages)` says whether that engine's reading of those pages is in the cache: such a step takes no
+    memory and no time, so it's never left out for want of memory."""
     here = here or machine.this_machine()
     cores = max(1, here.cores)
     budget = max(0.5, here.free_gb - MARGIN_GB) if here.free_gb else 4.0
@@ -82,6 +86,10 @@ def make(names: list[str], infos: list[PageInfo], fast: bool = False, here: mach
         ok, said = engine.available()
         if not ok:
             plan.skipped.append((name, said))
+            continue
+        pages = pages_for(engine, infos, fast)
+        if pages and kept and kept(engine, pages):
+            plan.steps.append(Step(engine, pages, memory_gb=0.0, seconds=0.5))
             continue
         if here.total_gb and engine.min_free_gb > here.total_gb - MARGIN_GB - 1.0:
             plan.skipped.append((name, f"it needs about {engine.min_free_gb} GB of memory and this computer has "
@@ -93,7 +101,6 @@ def make(names: list[str], infos: list[PageInfo], fast: bool = False, here: mach
             plan.skipped.append((name, f"it needs about {engine.min_free_gb} GB of memory free, and {here.free_gb} GB "
                                        "is free now"))
             continue
-        pages = pages_for(engine, infos, fast)
         if not pages:
             continue
         step = Step(engine, pages, memory_gb=engine.min_free_gb)
@@ -126,6 +133,7 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
     pending = sorted(plan.steps, key=lambda s: (s.engine.heavy, -s.seconds))
     total = len(pending)
     done = [0]
+    baseline = [0.0]
 
     def run(step: Step) -> None:
         name = step.engine.name
@@ -145,7 +153,12 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
     while pending:
         with lock:
             step = pending[0]
-            free = machine.memory_gb()[1] or 4.0
+            # What's free is measured when none of ours runs; running engines are counted at what they're expected
+            # to use (an engine just started hasn't loaded its models yet, so free memory then flatters).
+            if not running:
+                baseline[0] = machine.memory_gb()[1] or 4.0
+            reserved = sum(s.memory_gb for s in running)
+            free = min(baseline[0] - reserved, machine.memory_gb()[1] or 4.0)
             used_cores = sum(s.processes * max(s.threads, 1) if not s.engine.heavy else cores for s in running)
             heavy_running = any(s.engine.heavy for s in running)
             fits = (not running) or (

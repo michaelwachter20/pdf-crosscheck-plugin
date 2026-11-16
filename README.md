@@ -90,6 +90,10 @@ Still to come:
 
 ## Known limits (0.2.0)
 
+- Equations: a stacked fraction is read as its pieces, and a font that stores "(" as another character is read as
+  that character by every text reader alike (OCR engines can't read stacked equations either, so nothing contradicts
+  it).
+- Pronunciation and other phonetic symbols ("ə") are read as the nearest letter by every OCR engine.
 - Columns are read across the page, line by line (phase 2's layout engines bring reading order).
 - Heading levels on scans follow OCR's measure of the text, which varies from page to page.
 - Curved book pages (page-dewarp) aren't flattened yet; tilted ones are straightened.
@@ -123,6 +127,14 @@ Then the programs in `tools\` (not in Git): Poppler for Windows unpacked into `t
 (Eclipse Temurin JRE) into `tools\java`, and `npm install --prefix tools\node @llamaindex/liteparse @opendocsg/pdf2md`.
 Tesseract and PdfCraft are found where they're installed. About 3 GB in all. `python -m pdf_crosscheck engines` says
 what's ready.
+
+## Scoring against right answers
+
+`python -m pdf_crosscheck bench FOLDER` reads every PDF in FOLDER that has its right answer beside it
+(`NAME.truth.txt`: the page's words as a person reads them) and scores each: the share of the right words the
+Markdown has, in order; the best any one engine does alone; wrong words marked and not marked, and of the unmarked
+ones the important ones (numbers, "not"), which must stay at 0. Run it after any change, so that making one kind of
+PDF better can't quietly make another worse. Right answers made from real documents stay outside the repository.
 
 ## Tests
 

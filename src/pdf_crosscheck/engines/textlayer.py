@@ -31,9 +31,15 @@ def read_pdfplumber(pdf: Path, pages: list[int], work: Path, infos) -> list[Page
     with pdfplumber.open(str(pdf)) as doc:
         for number in pages:
             page = doc.pages[number - 1]
-            words = [Word(w["text"], _box(w["x0"], w["top"], w["x1"], w["bottom"]), size=round(float(w["size"]), 2),
-                          bold="bold" in str(w.get("fontname", "")).lower())
-                     for w in page.extract_words(extra_attrs=["size", "fontname"])]
+            # Words are grouped by spacing alone: grouping by font and size too would split a word set in small
+            # capitals or with a big first letter ("C ontinuously"). Size and boldness come from its letters.
+            words = []
+            for w in page.extract_words(return_chars=True):
+                chars = w.get("chars") or []
+                sizes = sorted(float(c.get("size", 0)) for c in chars) or [0.0]
+                bold = sum("bold" in str(c.get("fontname", "")).lower() for c in chars) > len(chars) / 2
+                words.append(Word(w["text"], _box(w["x0"], w["top"], w["x1"], w["bottom"]),
+                                  size=round(sizes[len(sizes) // 2], 2), bold=bold))
             tables = []
             for table in page.find_tables():
                 rows = [[_box(*cell) if cell else None for cell in row.cells] for row in table.rows]
@@ -110,7 +116,8 @@ def read_pypdfium2(pdf: Path, pages: list[int], work: Path, infos) -> list[PageR
     try:
         for number in pages:
             page = doc[number - 1]
-            width, height = float(page.get_width()), float(page.get_height())
+            media = page.get_mediabox()
+            width, height = float(media[2] - media[0]), float(media[3])     # the sheet: boxes count from its top
             text_page = page.get_textpage()
             words: list[Word] = []
             text, boxes = "", []

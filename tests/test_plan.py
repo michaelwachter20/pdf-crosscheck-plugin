@@ -45,6 +45,12 @@ class PlanTest(unittest.TestCase):
                       "it runs alone and needs 4 GB free: with 2.5 free it isn't counted in the estimate")
         self.assertIn("granite-docling", [s.engine.name for s in plan.make(["granite-docling"], pages(2), here=BIG).steps])
 
+    def test_kept_reading_never_left_out_for_memory(self):
+        made = plan.make(["granite-docling"], pages(2), here=LAPTOP,
+                         kept=lambda engine, pages: engine.name == "granite-docling")
+        self.assertEqual(made.skipped, [], "its reading is in the cache: no memory needed")
+        self.assertEqual([(s.engine.name, s.memory_gb) for s in made.steps], [("granite-docling", 0.0)])
+
     def test_long_scan_split_across_cores(self):
         made = plan.make(["tesseract"], pages(200), here=BIG)
         step = made.steps[0]

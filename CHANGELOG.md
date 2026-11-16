@@ -2,6 +2,31 @@
 
 ## v0.2.0 (unreleased)
 
+From a night of scoring six real PDFs against right answers written from their pages (a law dictionary scanned
+with a hidden OCR layer, two technical textbooks with a text layer, a book scanned in two-page spreads, a scanned
+handbook with tables and equations): `bench` scores a folder of PDFs with their right answers.
+
+- **One frame for every engine.** A printed book's PDF often has a larger sheet around the page (its crop box):
+  pdfplumber, pdfminer, PDFium, Poppler, OCRmyPDF and Camelot measured from the sheet, the others from the page,
+  so their words didn't line up and printer's notes in the margin were read as text. Every reading is now moved into
+  the crop box's frame and what's outside it is dropped.
+- **Words in small capitals or with a big first letter** ("C ontinuously") are no longer split: pdfplumber groups
+  words by spacing alone.
+- **Line ends:** a paragraph that ends mid-word joins the next; a compound keeps its own hyphen ("week-to-week");
+  words in capitals join ("SEVERANCE"); a sign stored apart goes back on its word ("90 °" -> "90°").
+- **Text layer against the picture:** when three or more OCR families agree on something the text layer's winner
+  isn't, the place is marked. On a text page an OCR misread with a digit in it no longer makes a place "important".
+- The scheduler counts running engines at their expected memory, so two big ones don't start side by side on a
+  computer short of memory.
+- **An engine's kept reading is always used.** An engine whose reading is in the cache is no longer left out for
+  want of memory (it needs none): Docling's tables on the scanned handbook were being dropped this way.
+- **Scanned tables.** On a scan each table is voted on by itself, row by row. And where the lead OCR engine made
+  garbage of a stretch (a shaded table row) that two or more other families read alike, those others vote there and
+  outvote it, instead of sitting the stretch out as unable to line up (a made-up example: "rlm elevaton nn 40 an"
+  is now "Rim elevation (ft) 108.40 107.95").
+- **Camelot on a page with a crop box** gave tables stretched by the sheet's size over the page's; now in place.
+- A table that fewer than half of the finders saw is left as text (one finder taking a ruled box for a table).
+
 From the first real PDF (two book pages scanned face down, with a poor hidden OCR layer):
 
 - A scan with a hidden OCR layer is read as a scan; the old layer gets one vote. Pages are cut into blocks (columns,

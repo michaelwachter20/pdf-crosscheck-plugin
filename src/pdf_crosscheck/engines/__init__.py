@@ -50,6 +50,7 @@ class Engine:
     heavy: bool = False
     split: bool = False
     python: str = ".venv"
+    frame: str = "crop"                         # where its boxes count from: the crop box, or "sheet" (pdfinfo.py)
     source: str = ""                            # where it comes from, for the "engines" list
     license: str = ""
 
@@ -113,17 +114,17 @@ PY = "Python package (pypi.org)"
 ENGINES: dict[str, Engine] = {e.name: e for e in (
     # --- the text layer -------------------------------------------------------------------------------------------
     Engine("pdfplumber", "pdfplumber", "pdfminer", "text", "pdf_crosscheck.engines.textlayer", TEXT,
-           source=PY, license="MIT"),
+           frame="sheet", source=PY, license="MIT"),
     Engine("pdfminer", "pdfminer.six", "pdfminer", "text", "pdf_crosscheck.engines.textlayer", TEXT_LOOSE,
-           seconds_per_page=0.3, source="Python package, comes with pdfplumber", license="MIT"),
+           seconds_per_page=0.3, frame="sheet", source="Python package, comes with pdfplumber", license="MIT"),
     Engine("pypdfium2", "PDFium (pypdfium2)", "pdfium", "text", "pdf_crosscheck.engines.textlayer", TEXT,
-           source=PY, license="Apache-2.0 / BSD"),
+           frame="sheet", source=PY, license="Apache-2.0 / BSD"),
     Engine("pypdf", "pypdf", "pypdf", "text", "pdf_crosscheck.engines.more_text", TEXT, seconds_per_page=0.3,
            source=PY, license="BSD"),
     Engine("pymupdf", "PyMuPDF (MuPDF)", "mupdf", "text", "pdf_crosscheck.engines.more_text", TEXT,
            source=PY, license="AGPL-3.0 (used here locally)"),
     Engine("poppler", "Poppler pdftotext", "xpdf", "text", "pdf_crosscheck.engines.more_text", TEXT,
-           source="Poppler for Windows (tools folder)", license="GPL-2.0"),
+           frame="sheet", source="Poppler for Windows (tools folder)", license="GPL-2.0"),
     Engine("pdfcraft", "PdfCraft text", "pdfcraft", "text", "pdf_crosscheck.engines.pdfcraft", TEXT,
            source="ArtCraft's PdfCraft (installed separately)", license="PdfCraft's"),
     Engine("liteparse", "LiteParse", "pdfium", "text", "pdf_crosscheck.engines.node_engines", TEXT_LOOSE,
@@ -141,6 +142,7 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
     # on a tilted scan.
     Engine("ocrmypdf", "OCRmyPDF (Tesseract, straightened)", "tesseract", "ocr", "pdf_crosscheck.engines.more_ocr",
            {"text": 0.3, "mixed": 0.3, "scan": 1.05, "picture": 1.0}, min_free_gb=0.6, seconds_per_page=5, split=True,
+           frame="sheet",
            source=PY + " + Tesseract", license="MPL-2.0"),
     # PdfCraft is a clean-room Rust reimplementation, so its OCR is taken as its own family.
     Engine("pdfcraft-ocr", "PdfCraft OCR", "pdfcraft-ocr", "ocr", "pdf_crosscheck.engines.pdfcraft", OCR_LOOSE,
@@ -150,7 +152,7 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
            seconds_per_page=1, split=True, source="Built into Windows 10/11 (WinRT packages from pypi.org)",
            license="Windows'"),
     Engine("onnxtr", "docTR (OnnxTR)", "doctr", "ocr", "pdf_crosscheck.engines.more_ocr", OCR,
-           min_free_gb=1.2, seconds_per_page=6, source=PY + "; models from Hugging Face", license="Apache-2.0"),
+           min_free_gb=1.6, seconds_per_page=6, source=PY + "; models from Hugging Face", license="Apache-2.0"),
     Engine("rapidocr", "PaddleOCR models (RapidOCR)", "paddle", "ocr", "pdf_crosscheck.engines.more_ocr", OCR,
            min_free_gb=0.8, seconds_per_page=4, source=PY + "; PaddleOCR's models", license="Apache-2.0"),
     Engine("easyocr", "EasyOCR", "easyocr", "ocr", "pdf_crosscheck.engines.torch_engines", OCR_LOOSE,

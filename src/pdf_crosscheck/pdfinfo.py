@@ -7,6 +7,11 @@
 - **mixed**: a text layer plus pictures without text in them (a spec page with a scanned detail pasted in). The text
   is voted on as on a text page; the pictures' own text by the OCR engines alone, and it goes with the picture.
 
+**The page's frame** is its crop box, the part a viewer shows (a printed book's PDF often has a larger sheet around
+it, with printer's marks and a file name in the margin): `width` and `height` are the crop box's, and every box here
+and in compose.py counts from its top left corner. `crop` is where that corner is on the whole sheet; engines that
+measure from the sheet are moved by it (engines.Engine.frame), and their words outside the crop box are dropped.
+
 `pictures` are the page's images large enough to matter (2 % of the page or more) that hold no text-layer characters:
 those are the regions OCR has to read on its own.
 
@@ -44,6 +49,7 @@ class PageInfo:
     garbled: float
     pictures: list[Box] = field(default_factory=list)
     ocr_layer: bool = False           # a scan with an invisible OCR layer over it (see above)
+    crop: tuple[float, float] = (0.0, 0.0)   # the crop box's top left corner on the whole sheet (see above)
 
 
 def hidden_share(pdf: Path, number: int) -> float:
@@ -95,30 +101,42 @@ def classify(pdf: Path, pages: list[int] | None = None) -> list[PageInfo]:
         wanted = pages or list(range(1, len(doc.pages) + 1))
         for number in wanted:
             page = doc.pages[number - 1]
-            text = "".join(c.get("text", "") for c in page.chars)
+            # The crop box, in top-left sheet coordinates (pdfplumber gives both boxes bottom-left).
+            media, crop = page.mediabox, page.cropbox or page.mediabox
+            dx, dy = float(crop[0] - media[0]), float(media[3] - crop[3])
+            cw, ch = float(crop[2] - crop[0]), float(crop[3] - crop[1])
+
+            def seen(c) -> bool:
+                cx, cy = (c["x0"] + c["x1"]) / 2 - dx, (c["top"] + c["bottom"]) / 2 - dy
+                return 0 <= cx <= cw and 0 <= cy <= ch
+
+            chars = [c for c in page.chars if seen(c)]
+            text = "".join(c.get("text", "") for c in chars)
             bad = tokens.garbled(text)
             readable = sum(1 for c in text if not c.isspace()) if bad < GARBLED_LIMIT else 0
-            area = float(page.width) * float(page.height)
+            area = cw * ch
             boxes = []
             for image in page.images:
-                box = (max(float(image["x0"]), 0.0), max(float(image["top"]), 0.0),
-                       min(float(image["x1"]), float(page.width)), min(float(image["bottom"]), float(page.height)))
+                box = (max(float(image["x0"]) - dx, 0.0), max(float(image["top"]) - dy, 0.0),
+                       min(float(image["x1"]) - dx, cw), min(float(image["bottom"]) - dy, ch))
+                if box[2] <= box[0] or box[3] <= box[1]:
+                    continue
                 share = (box[2] - box[0]) * (box[3] - box[1]) / area
                 if share >= PICTURE_SHARE:
                     boxes.append((box, share))
             covered = any(share >= PAGE_PICTURE for _b, share in boxes)
-            hidden = covered and page.chars and hidden_share(pdf, number) >= HIDDEN_SHARE
+            hidden = covered and chars and hidden_share(pdf, number) >= HIDDEN_SHARE
             pictures = []
             for box, share in boxes:
                 if share >= PAGE_PICTURE:
                     continue
-                on_it = sum(1 for c in page.chars if box[0] <= (c["x0"] + c["x1"]) / 2 <= box[2]
-                            and box[1] <= (c["top"] + c["bottom"]) / 2 <= box[3])
+                on_it = sum(1 for c in chars if box[0] <= (c["x0"] + c["x1"]) / 2 - dx <= box[2]
+                            and box[1] <= (c["top"] + c["bottom"]) / 2 - dy <= box[3])
                 if hidden or on_it <= PICTURE_MAX_CHARS:
                     pictures.append(box)
             kind = "scan" if readable < MIN_TEXT_CHARS or hidden else ("mixed" if pictures else "text")
-            found.append(PageInfo(number, float(page.width), float(page.height), kind, readable, round(bad, 3),
-                                  pictures, bool(hidden)))
+            found.append(PageInfo(number, round(cw, 2), round(ch, 2), kind, readable, round(bad, 3), pictures,
+                                  bool(hidden), (round(dx, 2), round(dy, 2))))
     return found
 
 
@@ -127,7 +145,7 @@ def save(infos: list[PageInfo], path: Path) -> None:
 
 
 def load(path: Path) -> list[PageInfo]:
-    return [PageInfo(**{**d, "pictures": [tuple(b) for b in d["pictures"]]})
+    return [PageInfo(**{**d, "pictures": [tuple(b) for b in d["pictures"]], "crop": tuple(d.get("crop", (0, 0)))})
             for d in json.loads(path.read_text(encoding="utf-8"))]
 
 

@@ -24,8 +24,11 @@ def _escape(text: str) -> bytes:
 class Page:
     """One page: text, lines and pictures placed with top-left coordinates (as the readers report them)."""
 
-    def __init__(self, width: float = WIDTH, height: float = HEIGHT):
-        self.width, self.height = width, height
+    def __init__(self, width: float = WIDTH, height: float = HEIGHT, margin: float = 0.0):
+        """`margin` > 0 makes a printer's sheet: the page (`width` x `height`) sits that far in from the sheet's
+        edges as its crop box, and everything is placed on it as on a plain page. outside() writes in the margin."""
+        self.margin = margin
+        self.width, self.height = width + 2 * margin, height + 2 * margin
         self.ops: list[bytes] = []
         self.images: list[bytes] = []
         self.words: list[str] = []         # the text, in reading order: the right answer
@@ -33,6 +36,7 @@ class Page:
 
     def text(self, x: float, top: float, text: str, size: float = 11, bold: bool = False) -> float:
         """Write one line; returns the top of the next line."""
+        x, top = x + self.margin, top + self.margin
         baseline = self.height - (top + size * 0.8)
         font = "F2" if bold else "F1"
         self.ops.append(b"BT /" + font.encode() + b" %.2f Tf %.2f %.2f Td (" % (size, x, baseline)
@@ -40,8 +44,14 @@ class Page:
         self.words += text.split()
         return top + size * 1.45
 
+    def outside(self, text: str) -> None:
+        """A printer's note in the sheet's bottom margin, outside the page (not part of the right answer)."""
+        self.ops.append(b"BT /F1 6.00 Tf 10.00 4.00 Td (" + _escape(text) + b") Tj ET")
+
     def line(self, x0: float, y0: float, x1: float, y1: float, width: float = 0.8) -> None:
-        self.ops.append(b"%.2f w %.2f %.2f m %.2f %.2f l S" % (width, x0, self.height - y0, x1, self.height - y1))
+        m = self.margin
+        self.ops.append(b"%.2f w %.2f %.2f m %.2f %.2f l S" % (width, x0 + m, self.height - y0 - m, x1 + m,
+                                                                 self.height - y1 - m))
 
     def picture(self, image, x: float, top: float, w: float, h: float, words: list[str] = ()) -> None:
         """A picture (PIL image) placed in the box; `words` is the text drawn in it, the right answer for its OCR."""
@@ -49,7 +59,8 @@ class Page:
         image.convert("L").save(data, format="JPEG", quality=92)
         self.images.append(b"%d %d" % image.size + b"|" + data.getvalue())
         name = f"Im{len(self.images)}".encode()
-        self.ops.append(b"q %.2f 0 0 %.2f %.2f %.2f cm /" % (w, h, x, self.height - top - h) + name + b" Do Q")
+        self.ops.append(b"q %.2f 0 0 %.2f %.2f %.2f cm /" % (w, h, x + self.margin, self.height - top - h - self.margin)
+                        + name + b" Do Q")
         self.picture_words += list(words)
 
     def table(self, x: float, top: float, widths: list[float], rows: list[list[str]], row_height: float = 18) -> float:
@@ -99,8 +110,10 @@ def write(pages: list[Page], path: Path, title: str = "") -> Path:
         if xobjects:
             resources += b" /XObject << " + b" ".join(xobjects) + b" >>"
         resources += b" >>"
-        kids.append(add(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] /Resources " % (
-            pages_obj, page.width, page.height) + resources + b" /Contents %d 0 R >>" % stream))
+        crop = (b" /CropBox [%.2f %.2f %.2f %.2f]" % (page.margin, page.margin, page.width - page.margin,
+                                                       page.height - page.margin)) if page.margin else b""
+        kids.append(add(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f]" % (
+            pages_obj, page.width, page.height) + crop + b" /Resources " + resources + b" /Contents %d 0 R >>" % stream))
     objects[catalog - 1] = b"<< /Type /Catalog /Pages %d 0 R >>" % pages_obj
     objects[pages_obj - 1] = (b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % k for k in kids)
                               + b"] /Count %d >>" % len(kids))
@@ -136,12 +149,12 @@ def _detail_picture():
     return image, ["MH-3", "DETAIL"]
 
 
-def elm_street(path: Path) -> tuple[Path, list[list[str]], list[str]]:
+def elm_street(path: Path, margin: float = 0.0) -> tuple[Path, list[list[str]], list[str]]:
     """The made-up two-page specification: (the PDF, each page's words in reading order, the picture's words).
 
     Page 1: a title, two headings, a paragraph full of important words (stations, elevations, sizes, "not"), a ruled
     table, a picture with a caption. Page 2: notes with names, a date and more numbers."""
-    one = Page()
+    one = Page(margin=margin)
     top = one.text(72, 60, "Elm Street Drainage Improvements", 20, bold=True) + 6
     top = one.text(72, top, "1. Storm Sewer", 14, bold=True)
     for line in ['Install 24" RCP Class III from MH-3 at STA 12+50 to MH-4 at STA 13+75.',
@@ -157,13 +170,16 @@ def elm_street(path: Path) -> tuple[Path, list[list[str]], list[str]]:
     image, picture_words = _detail_picture()
     one.picture(image, 72, top + 4, 300, 173, picture_words)
     one.text(72, top + 186, "Figure 1: Manhole MH-3 detail", 10)
-    two = Page()
+    two = Page(margin=margin)
     top = two.text(72, 60, "3. Notes", 14, bold=True)
     for line in ["Notes by John Smith and Robin Lee, revised 10/14/2026.",
                  'Pipe bedding: 6" min. crushed stone, compacted to 95%.',
                  "Do not place concrete when the air temperature is below 40 F.",
                  "Cleanout CO-2 at STA 15+20 replaces the inlet shown on sheet C-101."]:
         top = two.text(72, top, line)
+    if margin:
+        for page in (one, two):
+            page.outside("ELM_STREET_SPEC.indd 10/14/2026 8:14")
     write([one, two], path, "Elm Street Drainage Improvements")
     return path, [one.words, two.words], picture_words
 

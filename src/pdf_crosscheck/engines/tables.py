@@ -56,16 +56,39 @@ def read_camelot(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRea
     sizes, kinds = _sizes(infos), _kinds(infos)
     wanted = [n for n in pages if kinds.get(n) != "scan"]
     found = {n: PageReading(n, *sizes[n]) for n in pages}
+    scales = _sheet_scales(pdf, wanted)
     if wanted:
         for table in camelot.read_pdf(str(pdf), pages=",".join(map(str, wanted)), flavor="lattice"):
             number = int(table.page)
             height = sizes[number][1]
-            rows = [[_box(c.x1, height - c.y2, c.x2, height - c.y1) for c in row] for row in table.cells]
+            sx, sy = scales.get(number, (1.0, 1.0))
+            rows = [[_box(c.x1 * sx, height - c.y2 * sy, c.x2 * sx, height - c.y1 * sy) for c in row]
+                    for row in table.cells]
             xs = [b for row in rows for b in row]
             box = _box(min(b[0] for b in xs), min(b[1] for b in xs), max(b[2] for b in xs), max(b[3] for b in xs))
             texts = [[str(v) for v in row] for row in table.df.values.tolist()]
             found[number].tables.append(TableGrid(box, rows, texts))
     return [found[n] for n in pages]
+
+
+def _sheet_scales(pdf: Path, pages: list[int]) -> dict[int, tuple[float, float]]:
+    """For each page with a crop box smaller than its sheet: (crop width / sheet width, crop height / sheet height).
+    Camelot finds a table's lines in a picture of the page, which shows the crop box only, but turns the picture's
+    pixels into points with the whole sheet's size: its boxes come out in the crop box's frame, stretched by the
+    sheet's size over the crop box's (a 612-point page on a 692-point sheet: every x 13% too large). These factors
+    undo that."""
+    from pypdf import PdfReader
+
+    scales = {}
+    reader = PdfReader(str(pdf))
+    for number in pages:
+        page = reader.pages[number - 1]
+        media, crop = page.mediabox, page.cropbox
+        mw, mh = float(media.width), float(media.height)
+        cw, ch = float(crop.width), float(crop.height)
+        if mw and mh and (abs(cw - mw) > 0.5 or abs(ch - mh) > 0.5):
+            scales[number] = (cw / mw, ch / mh)
+    return scales
 
 
 # --- Tabula ----------------------------------------------------------------------------------------------------------
