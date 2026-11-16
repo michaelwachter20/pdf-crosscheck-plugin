@@ -31,6 +31,9 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   ("(5.51)" among "(5.5A)", "(5.5B)"...).
 - **Spelling from the document's own words.** Where readers agree on a reading but space it differently, the
   spelling whose words the whole document uses far more is written ("of the", not four OCR engines' "ofthe").
+- **A line that starts in small letters or ends with a hyphen is never a heading**, however tall a scan measures
+  it (the first line of a column, "ing the work..."): it joins its paragraph, so a word broken across the two lines
+  is whole again.
 - A picture whose text the readers mostly disagree on keeps the runs of words they did agree on (a sentence or
   caption printed in it); only the scraps give way to the note.
 - `bench` scores punctuation alone (a leader's dots) as no word, doesn't join a word broken at a line end with a

@@ -529,8 +529,8 @@ def _paragraphs(lines: list[list[tuple[Word, list[Token]]]], body: float) -> lis
     (1.2 times; on a scan, where there are no font sizes, a line's size is the middle height of its words, which a
     tilted scan doesn't change the way it changes the line's own box; and since specks and descenders still move
     it, only a short line, 8 words at most, can be a heading on a scan) or, short and set entirely in bold, stands
-    alone. A paragraph goes on while the gap to the next line is under 0.8 of a line height and the text size stays
-    the same (within 10 %; 25 % on a scan)."""
+    alone; never when it starts in small letters or ends with a hyphen. A paragraph goes on while the gap to the
+    next line is under 0.8 of a line height and the text size stays the same (within 10 %; 25 % on a scan)."""
     found: list[Element] = []
     for line in lines:
         words = [w for w, _t in line]
@@ -549,6 +549,9 @@ def _paragraphs(lines: list[list[tuple[Word, list[Token]]]], body: float) -> lis
         scan_heading = 2 <= len(tokens) <= 8 and not plain.endswith((".", ",", ";", ":", '"', "”", "'", "’"))
         heading = (size >= (1.2 if fonts else 1.3) * body and (fonts or scan_heading)) or (
             all(w.bold for w in words) and len(words) <= 10 and size >= body)
+        # A line that starts in small letters or ends mid-word goes on from or into a paragraph (the first line of
+        # a column, "ing the work...", measured tall): never a heading.
+        heading = heading and not plain[:1].islower() and not plain.endswith("-")
         same = 0.1 if fonts else 0.25
         last = found[-1] if found else None
         if (not heading and last is not None and last.kind == "paragraph" and abs(last.size - size) <= same * size
