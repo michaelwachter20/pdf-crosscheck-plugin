@@ -93,6 +93,40 @@ class VoteTest(unittest.TestCase):
         self.assertEqual(chosen(segs), "Elm Street Improvements", "one reader's extra word is outvoted")
 
 
+class LayoutTest(unittest.TestCase):
+    """Columns and book spreads (compose.xy_blocks, compose.spine), on made-up word boxes."""
+
+    @staticmethod
+    def column(x0: float, lines: int, top: float = 50, width: float = 300) -> list:
+        from pdf_crosscheck.model import Word
+
+        return [Word(f"w{n}", (x, top + 14 * n, x + 40, top + 14 * n + 10))
+                for n in range(lines) for x in range(int(x0), int(x0 + width), 50)]
+
+    def test_spread_found_on_two_pages_side_by_side(self):
+        words = self.column(40, 30) + self.column(450, 30)     # landscape 792 wide, a spine near 395
+        self.assertAlmostEqual(compose.spine(words, 792, 612), 395, delta=30)
+
+    def test_single_pages_are_not_spreads(self):
+        portrait = self.column(72, 40, width=460)
+        self.assertIsNone(compose.spine(portrait, 612, 792), "a portrait page is never two pages")
+        landscape = self.column(40, 30, width=700)
+        self.assertIsNone(compose.spine(landscape, 792, 612), "a landscape page with no gutter is one page")
+        two_columns = self.column(72, 40, width=200) + self.column(330, 40, width=200)   # an 18-point gutter
+        self.assertIsNone(compose.spine(two_columns, 612, 792), "two columns on a portrait page aren't a spread")
+        blocks = compose.xy_blocks(two_columns)
+        self.assertEqual(len(blocks), 2, "but they are read one column after the other")
+        self.assertLess(blocks[0][0], blocks[1][0])
+
+    def test_title_across_columns_read_first(self):
+        from pdf_crosscheck.model import Word
+
+        title = [Word("Title", (72, 10, 400, 30))]
+        blocks = compose.xy_blocks(title + self.column(72, 20, width=200) + self.column(330, 20, width=200))
+        self.assertEqual(len(blocks), 3)
+        self.assertLess(blocks[0][3], blocks[1][1], "the full-width title, then the left column, then the right")
+
+
 class TokenTest(unittest.TestCase):
     def test_important(self):
         for word in ("12+50", "101.25", '24"', "not", "RFI-12", "95%", "C-101"):

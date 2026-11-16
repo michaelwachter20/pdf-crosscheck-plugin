@@ -74,10 +74,15 @@ def to_markdown(document: Document, marks: bool = True) -> str:
         parts.append(f"> {flagged} place{'s' if flagged != 1 else ''} where the readers disagreed "
                      f"{'are' if flagged != 1 else 'is'} marked [?n]: see the review file.")
     for page in document.pages:
-        parts.append(f"<!-- page {page.page} -->")
+        parts.append(f"<!-- page {page.page} -->" if not page.spread else
+                     f"<!-- page {page.page}: two pages scanned side by side; the left one -->")
         for note in page.notes:
             parts.append(f"> {note}")
+        right_started = False
         for element in page.elements:
+            if page.spread and not right_started and element.box and (element.box[0] + element.box[2]) / 2 > page.spread:
+                parts.append(f"<!-- page {page.page}: the right one -->")
+                right_started = True
             text = _element(document, element, marks)
             if text:
                 parts.append(text)

@@ -15,7 +15,8 @@ reading with the most weight; its *agreement* is its share of all the weight. Re
 ("12 + 50" and "12+50", "back fill" and "backfill") are the same reading. A segment is *flagged* when agreement is
 below 0.6, or below 0.7 when any reading of it holds an important word (tokens.important): a number, a station,
 "not". So with two families an important word needs both, with three one dissent is flagged, with four or more one
-odd reading is outvoted. A segment read by one family only is *single*: not flagged (nothing disagreed), but counted
+odd reading is outvoted; and three or more families agreeing stand when each other reading is one family's alone
+(BROAD), whatever their share of the weight. A segment read by one family only is *single*: not flagged (nothing disagreed), but counted
 in the review.
 
 **Readers without positions** (PdfCraft gives text, not where each word is) keep their own order, which differs from
@@ -23,6 +24,11 @@ the others' in tables and columns: PdfCraft reads a table column by column. Wher
 word of the winning reading is in its reading close by (ORDER_WINDOW words either side, as many times), or every
 word it has here is in the pivot's reading close by, it read the same words in another order, and counts as
 agreeing. It can only join a winner that way, never make one.
+
+**A reader that can't be lined up** over a long stretch (more than LOST_SPAN words that match nothing, as when it
+read two pages of a book straight across while the others read one page then the other) sits that stretch out
+instead of voting on it: otherwise its one long mismatch would join every word there into one segment, and nothing
+the others agree on could be accepted.
 """
 
 from __future__ import annotations
@@ -37,6 +43,8 @@ AGREE = 0.6
 AGREE_IMPORTANT = 0.7
 ABSTAIN_SHARE = 0.05     # a reading with fewer words than this share of the fullest reading abstains
 ORDER_WINDOW = 40        # words either side where a reader without positions may have put a word in another order
+LOST_SPAN = 8            # a mismatch longer than this many words: the reader sits that stretch out
+BROAD = 3                # families agreeing that make a majority stand when every other reading has one family
 
 
 @dataclass
@@ -80,7 +88,17 @@ def _maps(pivot: list[str], other: list[str], n: int):
     after: list[int | None] = [None] * (n + 1)
     inside: set[int] = set()
     inserts: set[int] = set()
+    lost: list[tuple[int, int]] = []
     for tag, i1, i2, j1, j2 in SequenceMatcher(None, pivot, other, autojunk=False).get_opcodes():
+        if tag != "equal" and max(i2 - i1, j2 - j1) > LOST_SPAN:
+            lost.append((i1, i2))       # no opinion here: its cut points don't bind the others
+            if before[i1] is None:
+                before[i1] = j1
+            after[i1] = j1
+            if before[i2] is None:
+                before[i2] = j2
+            after[i2] = j2
+            continue
         if tag == "insert":
             if before[i1] is None:
                 before[i1] = j1
@@ -104,28 +122,49 @@ def _maps(pivot: list[str], other: list[str], n: int):
         before[0], after[0] = 0, len(other)
         if other:
             inserts.add(0)
-    return before, after, inside, inserts
+    return before, after, inside, inserts, lost
+
+
+def _sits_out(lost: list[tuple[int, int]], a: int, b: int) -> bool:
+    """True when the segment [a, b) (or the insertion at a, when a == b) lies in one of the reader's lost stretches."""
+    return any(i1 <= a and b <= i2 and (b > a or i1 < a < i2) for i1, i2 in lost)
 
 
 def vote(pivot: Voter, others: list[Voter]) -> list[Segment]:
     """The segments of one region, in pivot order (see the module's description). `pivot` must not abstain."""
     others = [v for v in others if v.engine not in abstaining([pivot, *others])]
+    region_families = len({v.family for v in [pivot, *others]})
     n = len(pivot.norm)
     maps = {v.engine: _maps(pivot.norm, v.norm, n) for v in others}
     cuts = [p for p in range(n + 1) if p in (0, n) or not any(p in m[2] for m in maps.values())]
     pieces: list[tuple[int, int, dict[str, tuple[list[str], list[str]]]]] = []
+    def span(v: Voter, a: int, b: int, start: list, end: list):
+        m = maps[v.engine]
+        if _sits_out(m[4], a, b) or start[a] is None or end[b] is None:
+            return None
+        return _span(v, start[a], end[b])
+
     for k, a in enumerate(cuts):
         if any(a in m[3] for m in maps.values()):
-            spans = {v.engine: _span(v, maps[v.engine][0][a], maps[v.engine][1][a]) for v in others}
+            spans = {v.engine: span(v, a, a, maps[v.engine][0], maps[v.engine][1]) for v in others}
             spans[pivot.engine] = ([], [], 0, 0)
             pieces.append((a, a, spans))
         if k + 1 < len(cuts):
             b = cuts[k + 1]
-            spans = {v.engine: _span(v, maps[v.engine][1][a], maps[v.engine][0][b]) for v in others}
+            spans = {v.engine: span(v, a, b, maps[v.engine][1], maps[v.engine][0]) for v in others}
             spans[pivot.engine] = _span(pivot, a, b)
             pieces.append((a, b, spans))
     voters = {v.engine: v for v in [pivot, *others]}
-    return [_decide(a, b, spans, voters, pivot.engine) for a, b, spans in pieces]
+    segments = [_decide(a, b, {e: sp for e, sp in spans.items() if sp is not None},
+                        {e: v for e, v in voters.items() if spans.get(e) is not None}, pivot.engine)
+                for a, b, spans in pieces]
+    # Words only one family saw, where three or more read the region (the rest sat it out, unable to line up): a
+    # lone reading, marked rather than taken on trust (rotated labels in a drawing, specks read as letters).
+    if region_families >= BROAD:
+        for seg in segments:
+            if seg.families == 1 and seg.chosen:
+                seg.flagged = True
+    return segments
 
 
 def _span(voter: Voter, j1: int, j2: int) -> tuple[list[str], list[str], int, int]:
@@ -197,6 +236,12 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
     readings = {e: " ".join(spans[e][0]) for e in voters}
     is_important = any(tokens.important(w) for e in best_of_family.values() for w in spans[e][1])
     families = len(best_of_family)
-    flagged = families > 1 and agreement < (AGREE_IMPORTANT if is_important else AGREE)
+    # A broad majority stands even under the share: three or more families read the same, and no other reading has
+    # more than one behind it (four OCR engines read "92°"; one read "920", one "92?").
+    behind: dict[str, int] = {}
+    for engine, key in keys.items():
+        behind[key] = behind.get(key, 0) + 1
+    broad = behind[winner] >= BROAD and all(n <= 1 for k, n in behind.items() if k != winner)
+    flagged = families > 1 and not broad and agreement < (AGREE_IMPORTANT if is_important else AGREE)
     return Segment(a, b, list(spans[speaker][0]), agreement, readings, families, is_important, flagged, speaker,
                    (spans[speaker][2], spans[speaker][3]))

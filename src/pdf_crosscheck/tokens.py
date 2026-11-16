@@ -17,7 +17,7 @@ _SAME = str.maketrans({"‘": "'", "’": "'", "‚": "'", "‛": "'", "′": "'
                        "“": '"', "”": '"', "„": '"', "″": '"',
                        "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "−": "-",
                        " ": " ", "­": None, "​": None, "‌": None, "‍": None,
-                       "﻿": None})
+                       "﻿": None, "⁄": "/", "˚": "°"})
 
 # Words that turn a requirement around or bound it: a reader dropping "not" is as bad as one misreading a number.
 MEANING_WORDS = {"not", "no", "never", "none", "shall", "must", "may", "min", "max", "minimum", "maximum", "except",

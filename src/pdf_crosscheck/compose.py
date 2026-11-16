@@ -6,9 +6,17 @@ and on a mixed page one region per picture, voted on by the OCR engines alone: t
 text layer, so text-layer readers have no say there, and what is read goes with the picture. A scan is one region
 of OCR engines.
 
-**Order.** Readers list words in different orders (columns, tables, headers). Every reader that knows where its words
-are is put in the same order first, line by line from the top (order_lines), so that lining them up compares the
-same words. A reader without positions (PdfCraft) keeps its own order.
+**Order.** Readers list words in different orders (columns, tables, headers). The page is first cut into blocks along
+its empty strips (xy_blocks: a recursive XY-cut on the structure reader's words), so two columns, or two book pages
+scanned side by side, are read one after the other; then every reader that knows where its words are is put in that
+same order, block by block, line by line (in_order), so lining them up compares the same words. A reader without
+positions (PdfCraft) keeps its own order.
+
+**Two pages on one scan** (a book scanned face down, open): a landscape page whose words split at an empty strip near
+its middle is a *spread*; the Markdown says where its left and right pages start.
+
+**A hidden OCR layer** (pdfinfo: a scan with invisible text over it) gets one vote of its own, OCR_LAYER_WEIGHT, as
+"the PDF's own text": it is somebody's earlier OCR, worth hearing, never worth ten votes.
 
 **Structure** comes from the *pivot*, the first reader of engines.STRUCTURE_TEXT (or STRUCTURE_OCR on a scan) that
 read the region; the other readers only vote on its words. Each pivot word keeps its box, so the voted words land
@@ -39,6 +47,8 @@ from .pdfinfo import PageInfo
 
 CAPTION = re.compile(r"^(figure|fig\.|photo|exhibit|detail|plate|image)\b", re.IGNORECASE)
 CAPTION_GAP = 30.0          # points between a picture and its caption, at most
+OCR_LAYER_WEIGHT = 0.6      # a hidden OCR layer's vote, against 1.0 for each fresh OCR engine on a scan
+OWN_TEXT = "the PDF's own text"
 
 
 @dataclass
@@ -71,6 +81,7 @@ class Element:
     caption: list[Token] = field(default_factory=list)
     box: Box | None = None
     description: str = ""              # a picture's, written by a describe engine (Florence-2)
+    block: int = 0                     # which block of the page it's in (the reading order: block, then top)
     flag: int | None = None            # a table whose finders disagreed: its review entry
 
 
@@ -85,6 +96,7 @@ class PageDoc:
     single: int = 0                    # segments only one family read
     flags: int = 0
     notes: list[str] = field(default_factory=list)
+    spread: float | None = None        # two pages on one scan: where the spine is (x, in points)
 
 
 @dataclass
@@ -100,9 +112,11 @@ class Document:
 # --- order -----------------------------------------------------------------------------------------------------------
 
 def order_lines(words: list[Word]) -> list[list[int]]:
-    """The words' indexes grouped into lines, top to bottom, each line left to right. A word joins a line when it
-    overlaps the line's height by half its own (or the line's) height; words without a box keep their order, one line
-    per engine line number.
+    """The words' indexes grouped into lines, top to bottom, each line left to right. When every word has a box and
+    the engine's own line number (Tesseract, Windows OCR, docTR: OCR engines find lines along the text, even a line
+    curving towards a book's spine), those lines are kept, ordered by their first word's top. Otherwise a word joins a
+    line when it overlaps the line's height by half its own (or the line's) height; words without a box keep their
+    order, one line per engine line number.
 
     >>> ws = [Word("b", (50, 10, 60, 20)), Word("c", (10, 30, 20, 40)), Word("a", (10, 11, 20, 21))]
     >>> order_lines(ws)
@@ -113,6 +127,12 @@ def order_lines(words: list[Word]) -> list[list[int]]:
         for i, w in enumerate(words):
             lines.setdefault(w.line or 0, []).append(i)
         return [lines[k] for k in sorted(lines)]
+    if all(w.line is not None for w in words):
+        own: dict[int, list[int]] = {}
+        for i, w in enumerate(words):
+            own.setdefault(w.line, []).append(i)
+        groups = [sorted(g, key=lambda k: words[k].box[0]) for g in own.values()]
+        return sorted(groups, key=lambda g: (words[g[0]].box[1], words[g[0]].box[0]))
     rows: list[list] = []                       # [top, bottom, [indexes]]
     for i in sorted(range(len(words)), key=lambda k: (words[k].box[1], words[k].box[0])):
         top, bottom = words[i].box[1], words[i].box[3]
@@ -129,8 +149,90 @@ def order_lines(words: list[Word]) -> list[list[int]]:
     return [sorted(r[2], key=lambda k: words[k].box[0]) for r in rows]
 
 
-def in_order(words: list[Word]) -> list[Word]:
-    return [words[i] for line in order_lines(words) for i in line]
+def xy_blocks(words: list[Word], depth: int = 0) -> list[Box]:
+    """The page's blocks in reading order: a recursive XY-cut. Where an empty vertical strip runs the whole height of
+    the words (a gutter between columns, a book's spine), they're cut left and right; else where an empty horizontal
+    strip runs their whole width and is wider than a line's gap, top and bottom; the wider strip goes first. A strip
+    counts when it's at least twice the usual word height wide (vertical) or one and a half (horizontal).
+
+    >>> left = [Word(w, (x, y, x + 40, y + 10)) for y in (0, 15, 30) for w, x in (("a", 0), ("b", 50))]
+    >>> right = [Word("c", (x, y, x + 40, y + 10)) for y in (0, 15, 30) for x in (200, 250)]
+    >>> xy_blocks(left + right)
+    [(0, 0, 90, 40), (200, 0, 290, 40)]
+    """
+    boxes = [w.box for w in words if w.box]
+    if not boxes:
+        return []
+    whole = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+    if depth > 12 or len(boxes) < 4:
+        return [whole]
+    height = statistics.median(b[3] - b[1] for b in boxes) or 1.0
+
+    def widest_gap(spans: list[tuple[float, float]]) -> tuple[float, float]:
+        spans = sorted(spans)
+        best, reach = (0.0, 0.0), spans[0][1]
+        for start, end in spans[1:]:
+            if start - reach > best[1] - best[0]:
+                best = (reach, start)
+            reach = max(reach, end)
+        return best
+
+    v = widest_gap([(b[0], b[2]) for b in boxes])
+    h = widest_gap([(b[1], b[3]) for b in boxes])
+    v_ok = v[1] - v[0] >= 2.0 * height
+    h_ok = h[1] - h[0] >= 1.5 * height
+    if v_ok and (not h_ok or v[1] - v[0] >= h[1] - h[0]):
+        cut, axis = (v[0] + v[1]) / 2, 0
+    elif h_ok:
+        cut, axis = (h[0] + h[1]) / 2, 1
+    else:
+        return [whole]
+    first = [w for w in words if w.box and (w.box[axis] + w.box[axis + 2]) / 2 < cut]
+    second = [w for w in words if w.box and (w.box[axis] + w.box[axis + 2]) / 2 >= cut]
+    return xy_blocks(first, depth + 1) + xy_blocks(second, depth + 1)
+
+
+def spine(words: list[Word], width: float, height: float) -> float | None:
+    """Where two book pages scanned side by side meet: on a landscape page, an empty vertical strip through all its
+    words between 35 % and 65 % of the way across, at least three word heights wide. None when there's none."""
+    boxes = [w.box for w in words if w.box]
+    if width <= height or len(boxes) < 20:
+        return None
+    word_height = statistics.median(b[3] - b[1] for b in boxes) or 1.0
+    spans = sorted((b[0], b[2]) for b in boxes)
+    reach = spans[0][1]
+    for start, end in spans[1:]:
+        if start - reach >= 3 * word_height and 0.35 * width <= (reach + start) / 2 <= 0.65 * width:
+            return round((reach + start) / 2, 1)
+        reach = max(reach, end)
+    return None
+
+
+def block_of(box: Box | None, blocks: list[Box]) -> int:
+    """The block a box belongs to: the one holding its centre, else the nearest (0 without blocks)."""
+    if not box or not blocks:
+        return 0
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    for n, b in enumerate(blocks):
+        if b[0] - 1 <= cx <= b[2] + 1 and b[1] - 1 <= cy <= b[3] + 1:
+            return n
+
+    def distance(b: Box) -> float:
+        dx = max(b[0] - cx, 0, cx - b[2])
+        dy = max(b[1] - cy, 0, cy - b[3])
+        return dx * dx + dy * dy
+
+    return min(range(len(blocks)), key=lambda n: distance(blocks[n]))
+
+
+def in_order(words: list[Word], blocks: list[Box] | None = None) -> list[Word]:
+    """The words in reading order: block by block (when the page has blocks and the words have boxes), line by line."""
+    if not blocks or any(w.box is None for w in words):
+        return [words[i] for line in order_lines(words) for i in line]
+    groups: dict[int, list[Word]] = {}
+    for word in words:
+        groups.setdefault(block_of(word.box, blocks), []).append(word)
+    return [g[i] for n in sorted(groups) for g in (groups[n],) for line in order_lines(g) for i in line]
 
 
 # --- one region ------------------------------------------------------------------------------------------------------
@@ -149,24 +251,31 @@ def _close(box: Box, near: list[Box]) -> bool:
     return x0 - grow * 4 <= cx <= x1 + grow * 4 and top - grow <= cy <= bottom + grow
 
 
-def _voters(readings: dict[str, list[Word]], kind: str) -> list[tuple[str, align.Voter, list[Word]]]:
+def _voters(readings: dict[str, list[Word]], kind: str, blocks: list[Box] | None = None,
+            extra: dict[str, tuple[str, float, list[Word]]] | None = None) -> list[tuple[str, align.Voter, list[Word]]]:
+    """Every engine that votes on this kind of region, its words in the page's order. `extra` adds voters that aren't
+    engines ({name: (family, weight, words)}: a hidden OCR layer)."""
     found = []
-    for engine, words in readings.items():
-        spec = ENGINES.get(engine)
-        if spec is None or kind not in spec.weight or not words:
+    entries = [(e, ENGINES[e].family, ENGINES[e].weight.get(kind), w) for e, w in readings.items() if e in ENGINES]
+    entries += [(name, family, weight, words) for name, (family, weight, words) in (extra or {}).items()]
+    for engine, family, weight, words in entries:
+        if weight is None or not words:
             continue
-        ordered = in_order(words)
+        ordered = in_order(words, blocks)
         placed = all(w.box for w in words)
-        found.append((engine, align.Voter(engine, spec.family, spec.weight[kind], [w.text for w in ordered],
-                                          placed=placed), ordered))
+        found.append((engine, align.Voter(engine, family, weight, [w.text for w in ordered], placed=placed), ordered))
     return found
 
 
 def _region(readings: dict[str, list[Word]], kind: str, order: tuple[str, ...], page: int, label: str,
-            flags: list[Flag], stats: PageDoc):
-    """Vote on one region. Returns (the pivot's words in order, the tokens each pivot word became, tokens to put before
-    each pivot word, the engines that voted) or None when nobody read anything here."""
-    voters = _voters(readings, kind)
+            flags: list[Flag], stats: PageDoc, extra: dict | None = None, blocks: list[Box] | None = None,
+            across: bool = False):
+    """Vote on one region, in the order of `blocks` (see xy_blocks). Returns (the pivot's words in order, the tokens
+    each pivot word became, tokens to put before each pivot word, the engines that voted) or None when nobody read
+    anything here."""
+    voters = _voters(readings, kind, blocks, extra)
+    if across:
+        voters = [x for x in voters if x[1].placed]
     if not voters:
         return None
     thin = align.abstaining([v for _e, v, _w in voters])
@@ -229,6 +338,24 @@ def _cell(table: TableGrid, word: Word) -> tuple[int, int] | None:
     return None
 
 
+def join_hyphen(tokens: list[Token], following: list[Token]) -> None:
+    """Add the next line's tokens to a paragraph's, joining a word the line break split ("com-" + "pass" ->
+    "compass"): the line ends in a letter and a hyphen and the next line starts with a lowercase letter. The joined
+    word keeps either half's review mark.
+
+    >>> ts = [Token("in"), Token("com-")]; join_hyphen(ts, [Token("pass"), Token("direction")]); [t.text for t in ts]
+    ['in', 'compass', 'direction']
+    >>> ts = [Token("STA")]; join_hyphen(ts, [Token("12+50")]); [t.text for t in ts]
+    ['STA', '12+50']
+    """
+    if (tokens and following and len(tokens[-1].text) > 2 and tokens[-1].text.endswith("-")
+            and tokens[-1].text[-2].isalpha() and following[0].text[:1].islower()):
+        last, first = tokens[-1], following[0]
+        tokens[-1] = Token(last.text[:-1] + first.text, last.flag or first.flag, last.word)
+        following = following[1:]
+    tokens.extend(following)
+
+
 def _paragraphs(lines: list[list[tuple[Word, list[Token]]]], body: float) -> list[Element]:
     """Lines into headings and paragraphs. A line is a heading when its text is clearly bigger than the body text
     (1.2 times; on a scan, where there are no font sizes, a line's size is the middle height of its words, which a
@@ -244,49 +371,68 @@ def _paragraphs(lines: list[list[tuple[Word, list[Token]]]], body: float) -> lis
             continue
         top = min((w.box[1] for w in words if w.box), default=0.0)
         bottom = max((w.box[3] for w in words if w.box), default=top)
+        left = min((w.box[0] for w in words if w.box), default=0.0)
+        right = max((w.box[2] for w in words if w.box), default=left)
         fonts = all(w.size for w in words)
         size = statistics.median(w.size if fonts else (w.box[3] - w.box[1] if w.box else body) for w in words)
-        heading = (size >= 1.2 * body and (fonts or len(tokens) <= 8)) or (
+        # On a scan a heading is 2 to 8 words that don't end like a sentence ('"westerly."' closing a paragraph, a
+        # lone "Fig." are not headings, however tall OCR measures them).
+        plain = " ".join(t.text for t in tokens).strip()
+        scan_heading = 2 <= len(tokens) <= 8 and not plain.endswith((".", ",", ";", ":", '"', "”", "'", "’"))
+        heading = (size >= (1.2 if fonts else 1.3) * body and (fonts or scan_heading)) or (
             all(w.bold for w in words) and len(words) <= 10 and size >= body)
         same = 0.1 if fonts else 0.25
         last = found[-1] if found else None
         if (not heading and last is not None and last.kind == "paragraph" and abs(last.size - size) <= same * size
                 and top - last.box[3] <= 0.8 * (bottom - top)):
-            last.tokens += tokens
-            last.box = (last.box[0], last.box[1], last.box[2], bottom)
+            join_hyphen(last.tokens, tokens)
+            last.box = (min(last.box[0], left), last.box[1], max(last.box[2], right), bottom)
         else:
-            found.append(Element("heading" if heading else "paragraph", top, tokens, size, box=(0, top, 0, bottom)))
+            found.append(Element("heading" if heading else "paragraph", top, tokens, size,
+                                 box=(left, top, right, bottom)))
     return found
 
 
-def _structure(pivot_words: list[Word], became, before, tables: list[TableGrid], body: float) -> list[Element]:
-    """Headings, paragraphs and tables from the voted words: each token where its own reader saw it (Token.word),
-    else where the pivot word it replaced was."""
-    groups: dict[int, tuple[Word, list[Token]]] = {}
-    for i, word in enumerate(pivot_words):
-        tail = before[len(pivot_words)] if i == len(pivot_words) - 1 else []
-        for token in before[i] + became[i] + tail:
-            anchor = token.word if token.word is not None and token.word.box else word
-            groups.setdefault(id(anchor), (anchor, []))[1].append(token)
-    placed: list[tuple[Word, list[Token]]] = list(groups.values())
-    pivot_words = [w for w, _t in placed]
+def _structure(pivot_words: list[Word], became, before, tables: list[TableGrid], body: float,
+               blocks: list[Box] | None = None) -> list[Element]:
+    """Headings, paragraphs and tables from the voted words. A token goes into a table cell by where its own reader saw
+    it (Token.word: the pivot's word there may have been junk the vote threw out), else by where the pivot word it
+    replaced was; lines and paragraphs follow the pivot's own words, whose line numbers all come from one reader (two
+    readers' line numbers don't mean the same lines)."""
+    placed: list[tuple[Word, list[Token]]] = []
     elements: list[Element] = []
     cells: dict[int, dict[tuple[int, int], list[Token]]] = {}
-    loose: list[int] = []
-    for i, (word, tokens) in enumerate(placed):
-        n = _table_for(tables, word) if word.box else None
-        spot = _cell(tables[n], word) if n is not None else None
-        if spot is None:
-            loose.append(i)
-        else:
-            cells.setdefault(n, {}).setdefault(spot, []).extend(tokens)
+    for i, word in enumerate(pivot_words):
+        tail = before[len(pivot_words)] if i == len(pivot_words) - 1 else []
+        flowing = []
+        for token in before[i] + became[i] + tail:
+            where = token.word if token.word is not None and token.word.box else word
+            n = _table_for(tables, where) if where.box else None
+            spot = _cell(tables[n], where) if n is not None else None
+            if spot is None:
+                flowing.append(token)
+            else:
+                cells.setdefault(n, {}).setdefault(spot, []).append(token)
+        if flowing or not (before[i] or became[i]):
+            placed.append((word, flowing))
+    pivot_words = [w for w, _t in placed]
+    loose = [i for i, (_w, tokens) in enumerate(placed) if tokens]
     for n, table in enumerate(tables):
         width = max(len(r) for r in table.rows)
         rows = [[cells.get(n, {}).get((r, c), []) for c in range(width)] for r in range(len(table.rows))]
         elements.append(Element("table", table.box[1], rows=rows, box=table.box))
-    loose_words = [pivot_words[i] for i in loose]
-    lines = [[placed[loose[k]] for k in line] for line in order_lines(loose_words)]
-    elements += _paragraphs(lines, body)
+    for element in elements:
+        element.block = block_of(element.box, blocks or [])
+    # Paragraphs never run from one block into another (a column, the other page of a spread).
+    by_block: dict[int, list[int]] = {}
+    for i in loose:
+        by_block.setdefault(block_of(pivot_words[i].box, blocks or []), []).append(i)
+    for block, indexes in sorted(by_block.items()):
+        block_words = [pivot_words[i] for i in indexes]
+        lines = [[placed[indexes[k]] for k in line] for line in order_lines(block_words)]
+        for element in _paragraphs(lines, body):
+            element.block = block
+            elements.append(element)
     return elements
 
 
@@ -377,38 +523,71 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
     stats = PageDoc(info.page, info.kind, [], {})
     tables = page_tables(readings, info, flags)
     grids = [t for t, _f in tables]
-    if info.kind == "scan":
-        region = _region({e: r.words for e, r in readings.items()}, "scan", STRUCTURE_OCR, info.page, "page", flags,
-                         stats)
-        if region:
-            stats.voters["page"] = region[3]
-            stats.elements = sorted(_structure(region[0], region[1], region[2], grids, body), key=lambda e: e.top)
-            _mark_tables(stats.elements, tables)
-        else:
-            stats.notes.append("No engine could read this page.")
-        return stats
+    scan = info.kind == "scan"
+    kind = "scan" if scan else info.kind
     # The text region: every word not on one of the pictures.
     text_words = {e: [w for w in r.words if not any(inside(w.center, b, 2.0) for b in info.pictures)]
                   for e, r in readings.items()}
-    region = _region(text_words, info.kind, STRUCTURE_TEXT, info.page, "text", flags, stats)
+    extra = {}
+    if scan and info.ocr_layer:
+        layer = next((e for e in STRUCTURE_TEXT if text_words.get(e)), None)
+        if layer:
+            extra[OWN_TEXT] = ("pdf-ocr-layer", OCR_LAYER_WEIGHT, text_words[layer])
+    order = STRUCTURE_OCR if scan else STRUCTURE_TEXT
+    lead = next((e for e in order if text_words.get(e) and ENGINES[e].weight.get(kind)), None)
+    lead_words = [w for w in text_words.get(lead, []) if w.box]
+    blocks = xy_blocks(lead_words)
+    stats.spread = spine(lead_words, info.width, info.height) if scan else None
+    # On a spread a reader that doesn't say where its words are read straight across both pages: it sits out.
+    region = _region(text_words, kind, order, info.page, "page" if scan else "text", flags, stats, extra, blocks,
+                     across=bool(stats.spread))
     elements: list[Element] = []
     if region:
-        stats.voters["text"] = region[3]
-        elements = _structure(region[0], region[1], region[2], grids, body)
+        stats.voters["page" if scan else "text"] = region[3]
+        elements = _structure(region[0], region[1], region[2], grids, body, blocks)
         _mark_tables(elements, tables)
+    elif scan:
+        stats.notes.append("No engine could read this page.")
     picture_tokens = []
     for n, box in enumerate(info.pictures, start=1):
         on_it = {e: [w for w in r.words if inside(w.center, box, 2.0)] for e, r in readings.items()
                  if ENGINES.get(e) and ENGINES[e].kind == "ocr"}
-        found = _region(on_it, "picture", STRUCTURE_OCR, info.page, f"picture {n}", flags, stats)
+        picture_extra = {}
+        if scan and info.ocr_layer and lead_layer(readings):
+            picture_extra[OWN_TEXT] = ("pdf-ocr-layer", OCR_LAYER_WEIGHT, [
+                w for w in readings[lead_layer(readings)].words if inside(w.center, box, 2.0)])
+        before_flags, before_count = len(flags), stats.flags
+        found = _region(on_it, "picture", STRUCTURE_OCR, info.page, f"picture {n}", flags, stats, picture_extra)
         if found:
             stats.voters[f"picture {n}"] = found[3]
             ordered = [t for i in range(len(found[0])) for t in found[2][i] + found[1][i]] + found[2][-1]
+            marked = sum(1 for t in ordered if t.flag)
+            if ordered and marked > len(ordered) / 2:
+                # The readers agree on little of this picture's text (rotated labels, a hatched drawing): one note
+                # and one review entry with what each read, instead of a mark on every scrap.
+                del flags[before_flags:]
+                stats.flags = before_count + 1
+                said = {e: " ".join(w.text for w in in_order(ws)) for e, ws in on_it.items() if ws}
+                said.update({name: " ".join(w.text for w in in_order(ws)) for name, (_f, _w, ws) in
+                             picture_extra.items() if ws})
+                flags.append(Flag(len(flags) + 1, info.page, f"picture {n}", "", "(no agreed text)", "", 0.0, False,
+                                  said))
+                ordered = [Token("(the readers didn't agree on the text in this picture)", len(flags))]
             picture_tokens.append(ordered)
         else:
             picture_tokens.append([])
-    stats.elements = sorted(elements + _figures(info, elements, picture_tokens, readings), key=lambda e: e.top)
+    figures = _figures(info, elements, picture_tokens, readings)
+    for figure in figures:
+        figure.block = block_of(figure.box, blocks)
+    # Reading order: a spread's left page before its right, then block by block, then top to bottom.
+    stats.elements = sorted(elements + figures, key=lambda e: (
+        bool(stats.spread and e.box and (e.box[0] + e.box[2]) / 2 > stats.spread), e.block, e.top))
     return stats
+
+
+def lead_layer(readings: dict[str, PageReading]) -> str | None:
+    """The text-layer reader whose reading stands for a hidden OCR layer."""
+    return next((e for e in STRUCTURE_TEXT if e in readings and readings[e].words), None)
 
 
 def _mark_tables(elements: list[Element], tables: list[tuple[TableGrid, int | None]]) -> None:
@@ -456,7 +635,9 @@ def compose(results: dict[str, EngineResult], infos: list[PageInfo], title: str,
     flags: list[Flag] = []
     bodies = (body_size(usable), body_size(usable, ocr=True))
     pages = [compose_page(info, usable, flags, bodies[1] if info.kind == "scan" else bodies[0]) for info in infos]
-    headings = [e for p in pages[:1] for e in p.elements if e.kind == "heading" and _plain(e.tokens)]
+    first_height = infos[0].height if infos else 0.0
+    headings = [e for p in pages[:1] for e in p.elements if e.kind == "heading" and _plain(e.tokens)
+                and e.box and e.box[1] <= 0.25 * first_height]
     if not title and headings:
         title = " ".join(t.text for t in max(headings, key=lambda e: e.size).tokens if t.text)
     for page in pages:

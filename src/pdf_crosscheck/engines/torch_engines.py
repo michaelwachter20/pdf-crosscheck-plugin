@@ -59,7 +59,7 @@ def read_easyocr(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRea
             box = (render.to_points(min(xs)), render.to_points(min(ys)), render.to_points(max(xs)),
                    render.to_points(max(ys)))
             for word in words_from_line(text, box, conf=round(float(conf), 3)):
-                word.line = n
+                word.block = n      # a piece of a line, not a whole one
                 words.append(word)
         found.append(PageReading(number, *sizes[number], words))
     return found
