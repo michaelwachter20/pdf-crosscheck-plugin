@@ -71,6 +71,9 @@ class ReadingTest(unittest.TestCase):
                 self.assertIn(word, words, f"{word!r} is in the Markdown")
         if self.ocr:
             self.assertIn("Text in it: MH-3 DETAIL", markdown, "the picture's own text, read by OCR")
+        if ENGINES["florence"].available()[0] and "Florence-2" not in said.split("not used:")[-1]:
+            figure = next(e for p in data["pages"] for e in p["elements"] if e["kind"] == "figure")
+            self.assertTrue(figure["description"], "Florence-2 describes the picture")
 
     def test_scan_never_a_wrong_important_word_quietly(self):
         if not self.ocr:
@@ -91,6 +94,11 @@ class ReadingTest(unittest.TestCase):
         self.assertEqual(quiet, [], "every important word that isn't the right answer carries a mark")
         review = (self.out / "elm-street-scan.review.md").read_text(encoding="utf-8")
         self.assertIn("## Disagreements", review)
+        if ENGINES["img2table"].available()[0]:
+            tables = [e for e in data["pages"][0]["elements"] if e["kind"] == "table"]
+            self.assertTrue(tables and len(tables[0]["rows"]) == 4, "the scanned table comes out as a table")
+            row = [" ".join(t["text"] for t in cell) for cell in tables[0]["rows"][2]]
+            self.assertEqual(row, ["MH-4", "13+75", "107.95", "100.62"], "its cells, word by word")
 
     def test_source_untouched_and_output_kept_out_of_its_folder(self):
         self.read(self.pdf)

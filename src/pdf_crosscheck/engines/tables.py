@@ -1,0 +1,142 @@
+"""The table finders: they find tables, they don't vote on words. Their grids are compared with each other and with
+pdfplumber's and PyMuPDF's (compose.py): a table one finder sees and the others don't, or one they cut into a
+different number of rows and columns, is named in the review.
+
+- **Camelot** (lattice: ruled tables, from the lines drawn on the page) on text pages.
+- **Tabula** (Java, Apache PDFBox: its own PDF reader) on text pages.
+- **img2table** on scans: finds a table's ruling in the page picture (OpenCV) and its cells, so a scanned table comes
+  out as a table, its words still voted on by every OCR engine.
+
+Boxes are top-left PDF points, as everywhere (Camelot's bottom-left points and img2table's pixels are converted).
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from .. import programs
+from ..model import PageReading, TableGrid
+from . import render
+
+
+def _sizes(infos) -> dict:
+    return {i.page: (i.width, i.height) for i in infos}
+
+
+def _kinds(infos) -> dict:
+    return {i.page: i.kind for i in infos}
+
+
+def _java_on_path() -> bool:
+    java = programs.find("java")
+    if not java:
+        return False
+    os.environ["JAVA_HOME"] = str(java.parent.parent)
+    if str(java.parent) not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = str(java.parent) + os.pathsep + os.environ.get("PATH", "")
+    return True
+
+
+def _box(x0, top, x1, bottom):
+    return round(float(x0), 2), round(float(top), 2), round(float(x1), 2), round(float(bottom), 2)
+
+
+# --- Camelot ---------------------------------------------------------------------------------------------------------
+
+def available_camelot() -> tuple[bool, str]:
+    import camelot
+
+    return True, camelot.__version__
+
+
+def read_camelot(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
+    import camelot
+
+    sizes, kinds = _sizes(infos), _kinds(infos)
+    wanted = [n for n in pages if kinds.get(n) != "scan"]
+    found = {n: PageReading(n, *sizes[n]) for n in pages}
+    if wanted:
+        for table in camelot.read_pdf(str(pdf), pages=",".join(map(str, wanted)), flavor="lattice"):
+            number = int(table.page)
+            height = sizes[number][1]
+            rows = [[_box(c.x1, height - c.y2, c.x2, height - c.y1) for c in row] for row in table.cells]
+            xs = [b for row in rows for b in row]
+            box = _box(min(b[0] for b in xs), min(b[1] for b in xs), max(b[2] for b in xs), max(b[3] for b in xs))
+            texts = [[str(v) for v in row] for row in table.df.values.tolist()]
+            found[number].tables.append(TableGrid(box, rows, texts))
+    return [found[n] for n in pages]
+
+
+# --- Tabula ----------------------------------------------------------------------------------------------------------
+
+def available_tabula() -> tuple[bool, str]:
+    import tabula
+
+    if not _java_on_path():
+        return False, "Tabula needs Java, which isn't in the tools folder"
+    return True, tabula.__version__
+
+
+def read_tabula(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
+    import tabula
+
+    _java_on_path()
+    sizes, kinds = _sizes(infos), _kinds(infos)
+    found = {n: PageReading(n, *sizes[n]) for n in pages}
+    for number in [n for n in pages if kinds.get(n) != "scan"]:
+        for table in tabula.read_pdf(str(pdf), pages=number, lattice=True, output_format="json", silent=True) or []:
+            rows, texts = [], []
+            for row in table.get("data", []):
+                cells = [c for c in row if c.get("width", 0) > 0 and c.get("height", 0) > 0]
+                if not cells:
+                    continue
+                rows.append([_box(c["left"], c["top"], c["left"] + c["width"], c["top"] + c["height"]) for c in cells])
+                texts.append([c.get("text", "") for c in cells])
+            if rows:
+                box = _box(table["left"], table["top"], table["left"] + table["width"], table["top"] + table["height"])
+                found[number].tables.append(TableGrid(box, rows, texts))
+    return [found[n] for n in pages]
+
+
+# --- img2table (scans) -----------------------------------------------------------------------------------------------
+
+def available_img2table() -> tuple[bool, str]:
+    import importlib.metadata
+
+    import img2table  # noqa: F401
+
+    return True, importlib.metadata.version("img2table")
+
+
+def read_img2table(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
+    """img2table on each scanned page's picture: ruled tables and their cells. No OCR here: the words in the cells
+    are voted on by the OCR engines, and land in the cells by where they are."""
+    from img2table.document import Image as TableImage
+
+    sizes, kinds = _sizes(infos), _kinds(infos)
+    found = {n: PageReading(n, *sizes[n]) for n in pages}
+    for number in [n for n in pages if kinds.get(n) == "scan"]:
+        image = TableImage(src=str(render.page_image(pdf, number, work)))
+        for table in image.extract_tables(ocr=None, implicit_rows=False, borderless_tables=False):
+            rows = []
+            for row in table.content.values():
+                rows.append([_box(*(render.to_points(v) for v in (c.bbox.x1, c.bbox.y1, c.bbox.x2, c.bbox.y2)))
+                             for c in row])
+            b = table.bbox
+            box = _box(*(render.to_points(v) for v in (b.x1, b.y1, b.x2, b.y2)))
+            found[number].tables.append(TableGrid(box, _merge_repeats(rows)))
+    return [found[n] for n in pages]
+
+
+def _merge_repeats(rows: list[list]) -> list[list]:
+    """img2table repeats a merged cell's box in every column it spans; the grid keeps it once (None after it), as
+    pdfplumber's does."""
+    out = []
+    for row in rows:
+        kept, last = [], None
+        for box in row:
+            kept.append(None if box == last else box)
+            last = box
+        out.append(kept)
+    return out

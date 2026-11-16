@@ -38,23 +38,43 @@ python -m pdf_crosscheck engines
    dissent is marked; with four or more, one odd reading is outvoted.
 6. **Never a quiet guess**: whatever didn't reach its majority is chosen by the vote and marked.
 
+## Sized to the computer
+
+Before it reads, it says its plan (`--plan` stops there): which engines fit this computer, how many run at once, and
+about how long it will take. Light engines run side by side while there is memory for them; a heavy one (a PyTorch
+model) runs alone with every core; a single-threaded OCR engine on a long PDF gets one process per free core, each
+with its share of the pages. Each engine has a memory cap, and free memory is looked at again before each start, so
+it uses the whole computer without taking it (or a Project Analyzer reading beside it) down. On a bigger computer the
+same reading simply runs more at once, and engines that need more memory come in by themselves.
+
 ## Engines
 
-| Engine | Family | Kind | Here now |
-|---|---|---|---|
-| pdfplumber | pdfminer | text layer, tables, font sizes | yes |
-| pdfminer.six | pdfminer | text layer | yes |
-| PDFium (pypdfium2) | pdfium | text layer | yes |
-| PdfCraft text | pdfcraft | text layer | when ArtCraft's PdfCraft is installed |
-| Tesseract | tesseract | OCR | when Tesseract is installed |
-| PdfCraft OCR | pdfcraft-ocr | OCR | when ArtCraft's PdfCraft is installed |
+21 engines in 16 families (a family votes once):
 
-Planned, each installed only after a yes with its download size:
+| Engine | Family | Kind |
+|---|---|---|
+| pdfplumber, pdfminer.six | pdfminer | text layer (pdfplumber: tables, font sizes) |
+| PDFium (pypdfium2), LiteParse | pdfium | text layer |
+| pypdf | pypdf | text layer |
+| PyMuPDF | mupdf | text layer, tables |
+| Poppler pdftotext | xpdf | text layer |
+| PdfCraft text | pdfcraft | text layer (when ArtCraft's PdfCraft is installed) |
+| pdf2md | pdfjs | text layer |
+| OpenDataLoader PDF | verapdf | text layer, in its own reading order (Java) |
+| Tesseract, OCRmyPDF | tesseract | OCR (OCRmyPDF straightens the page first) |
+| PdfCraft OCR | pdfcraft-ocr | OCR |
+| Windows OCR | windows | OCR, built into Windows |
+| docTR (OnnxTR) | doctr | OCR |
+| RapidOCR | paddle | OCR, PaddleOCR's models |
+| EasyOCR | easyocr | OCR (PyTorch) |
+| Camelot, Tabula | | ruled tables on text pages |
+| img2table | | tables in scans |
+| Florence-2 (base) | | a sentence describing each picture (PyTorch; marked as written by a model) |
 
-- **Phase 1 (fits a 7 GB laptop):** Windows' own OCR, docTR (OnnxTR), PaddleOCR's models (RapidOCR), EasyOCR,
-  OCRmyPDF (with Ghostscript), Poppler `pdftotext`, pypdf, PyMuPDF, OpenDataLoader PDF (Java), LiteParse and pdf2md
-  (Node), Camelot, Tabula and img2table for tables, deskew and page-dewarp for book scans, Florence-2 for describing
-  pictures.
+Scans are straightened before OCR (`deskew`), so every engine reads the same straight page.
+
+Still to come:
+
 - **Phase 2 (a 96 GB, CPU-only PC):** Docling, MinerU (pipeline and its 1.2B model), granite-docling, PaddleOCR-VL
   and PP-StructureV3.
 - **Left out:** Marker and Surya (their model license needs a paid license for larger companies), olmOCR (a 7B model,
@@ -62,25 +82,36 @@ Planned, each installed only after a yes with its download size:
   code), paperless-ngx (a document server running OCRmyPDF), Umi-OCR (PaddleOCR's engine again), Pandoc (doesn't read
   PDFs; may be used to turn the Markdown into Word).
 
-## Known limits (0.1.0)
+## Known limits (0.2.0)
 
-- Columns are read across the page, line by line; tables are found on text pages only (ruled tables); a picture is
-  described by its size, caption and the text in it. Phases 1 and 2 add layout, scanned tables and descriptions.
-- With two OCR engines a scan's every disagreement is a tie, so it's marked: more engines turn ties into majorities.
+- Columns are read across the page, line by line (phase 2's layout engines bring reading order).
 - Heading levels on scans follow OCR's measure of the text, which varies from page to page.
+- Curved book pages (page-dewarp) aren't flattened yet; tilted ones are straightened.
 
 ## Installing
 
-As a Project Analyzer plug-in: *Plug-ins > Install a plug-in*, then *Set up a plug-in* (it downloads pdfplumber,
-pypdfium2 and Pillow into a Python of its own, after a yes). Alone:
+Two Pythons of its own, in the plug-in's folder, so nothing touches the computer's Python:
 
 ```bash
 python -m venv .venv
 ```
 
 ```bash
-.venv\Scripts\python -m pip install -e .
+.venv\Scripts\python -m pip install -r requirements\engines.txt -e .
 ```
+
+```bash
+python -m venv .venv-torch
+```
+
+```bash
+.venv-torch\Scripts\python -m pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple -r requirements\torch.txt
+```
+
+Then the programs in `tools\` (not in Git): Poppler for Windows unpacked into `tools\poppler`, a Java 21 runtime
+(Eclipse Temurin JRE) into `tools\java`, and `npm install --prefix tools\node @llamaindex/liteparse @opendocsg/pdf2md`.
+Tesseract and PdfCraft are found where they're installed. About 3 GB in all. `python -m pdf_crosscheck engines` says
+what's ready.
 
 ## Tests
 

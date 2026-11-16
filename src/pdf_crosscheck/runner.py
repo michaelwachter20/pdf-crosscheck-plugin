@@ -1,8 +1,11 @@
-"""Running the engines: one at a time, each in a process of its own (worker.py) under a memory cap (limits.py), with
+"""Running one engine: in processes of its own (worker.py), in its own Python, under a memory cap (limits.py), with
 a cache so a reading stopped half way, or the same PDF read again, doesn't make an engine read pages twice.
 
 The work folder (in the temporary folder) holds a copy of the PDF, which is all any engine ever opens, the page
 renders the OCR engines share, and each engine's reading. The original PDF is opened once, to be copied.
+
+A `split` engine (one page at a time, single-threaded: Tesseract, Windows OCR) can be given several processes: the
+pages are dealt out between them and the readings put back together in page order. plan.py decides how many.
 
 The cache key is the PDF's SHA-256, the engine and its version, and the pages: a new version of an engine reads again.
 Only complete readings are kept; one that failed is tried again next time.
@@ -15,17 +18,18 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
+import threading
 from pathlib import Path
 
-from . import machine
-from .engines import Engine
+from . import machine, pdfinfo
+from .engines import ROOT, Engine
 from .limits import MemoryCap
-from .model import EngineResult
+from .model import EngineResult, PageReading
 
 MARGIN_GB = 0.75            # memory left for Windows and everything else when an engine is capped
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_pages_lock = threading.Lock()
 
 
 def cache_folder() -> Path:
@@ -51,38 +55,49 @@ def prepare(pdf: Path) -> tuple[Path, Path, str]:
     return work, copy, sha256(copy)
 
 
-def _key(digest: str, engine: Engine, version: str, pages: list[int]) -> str:
+def cache_file(digest: str, engine: Engine, version: str, pages: list[int]) -> Path:
     pages_hash = hashlib.sha1(",".join(map(str, pages)).encode()).hexdigest()[:10]
     safe_version = "".join(c if c.isalnum() or c in ".-" else "_" for c in version)[:40]
-    return f"{digest[:24]}-{engine.name}-{safe_version}-{pages_hash}.json"
+    return cache_folder() / f"{digest[:24]}-{engine.name}-{safe_version}-{pages_hash}.json"
 
 
-def run_engine(engine: Engine, work: Path, copy: Path, digest: str, pages: list[int],
-               use_cache: bool = True) -> EngineResult:
-    """One engine's reading of `pages`, from the cache or by running it. Never raises: what went wrong is the
-    result's `problem`."""
+def cached(engine: Engine, digest: str, pages: list[int]) -> EngineResult | None:
+    """The kept reading, when there is one for this engine version and these pages."""
     ok, version = engine.available()
-    if not ok:
-        return EngineResult(engine.name, "", problem=version)
-    cached = cache_folder() / _key(digest, engine, version, pages)
-    if use_cache and cached.is_file():
-        try:
-            result = EngineResult.from_dict(json.loads(cached.read_text(encoding="utf-8")))
-            result.problem = ""
-            return result
-        except (ValueError, KeyError, TypeError):
-            cached.unlink(missing_ok=True)
-    _total, free = machine.memory_gb()
-    if free and free < engine.min_free_gb:
-        return EngineResult(engine.name, version, problem=f"it needs {engine.min_free_gb} GB of memory free, and "
-                                                          f"{free} GB is free now")
-    cap = max(engine.min_free_gb, (free or 4.0) - MARGIN_GB)
-    out = work / f"reading-{engine.name}.json"
+    path = cache_file(digest, engine, version, pages) if ok else None
+    if not path or not path.is_file():
+        return None
+    try:
+        return EngineResult.from_dict(json.loads(path.read_text(encoding="utf-8")))
+    except (ValueError, KeyError, TypeError):
+        path.unlink(missing_ok=True)
+        return None
+
+
+def cap_for(engine: Engine, free: float) -> float:
+    """An engine's memory cap: room to grow past what it needs to start (2.5 times), or all the free memory but the
+    margin when that's more, never more than the computer has less 1 GB. Windows can page what doesn't fit, so a cap
+    above the free memory slows an engine down instead of stopping it; the cap is there to stop a runaway.
+
+    >>> cap_for(Engine("x", "x", "x", "ocr", "m", min_free_gb=0.8), 1.3), cap_for(Engine("x", "x", "x", "ocr", "m"), 40)
+    (2.0, 39.25)
+    """
+    total = machine.memory_gb()[0] or 8.0
+    return round(min(max(engine.min_free_gb * 2.5, (free or 4.0) - MARGIN_GB), max(total - 1.0, 1.0)), 2)
+
+
+def _one_process(engine: Engine, work: Path, copy: Path, pages: list[int], cap: float, threads: int,
+                 part: str) -> EngineResult:
+    """One worker process for `pages`; never raises."""
+    out = work / f"reading-{engine.name}{part}.json"
     out.unlink(missing_ok=True)
-    timeout = 60 + engine.seconds_per_page * len(pages)
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(__file__).resolve().parent.parent),
-                                                         os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep)}
-    command = [sys.executable, "-m", "pdf_crosscheck.worker", engine.name, str(copy), str(out), str(work),
+    timeout = 120 + engine.seconds_per_page * len(pages) * 4
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PDF_CROSSCHECK_THREADS": str(threads),
+           "PDF_CROSSCHECK_CAP_GB": str(round(cap, 2)),     # an engine may size its own work to it (EasyOCR)
+           # The maths libraries set aside working memory for every thread they start: they get the engine's count.
+           **{name: str(threads) for name in ("OMP_THREAD_LIMIT", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+                                                "MKL_NUM_THREADS", "NUMEXPR_MAX_THREADS")}}
+    command = [str(engine.interpreter()), "-m", "pdf_crosscheck.worker", engine.name, str(copy), str(out), str(work),
                "--pages", ",".join(map(str, pages))]
     with MemoryCap(cap) as job:
         process = subprocess.Popen(command, cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -93,17 +108,97 @@ def run_engine(engine: Engine, work: Path, copy: Path, digest: str, pages: list[
         except subprocess.TimeoutExpired:
             process.kill()
             process.communicate()
-            return EngineResult(engine.name, version, problem=f"it took longer than {int(timeout)} seconds")
+            return EngineResult(engine.name, "", problem=f"it took longer than {int(timeout)} seconds")
         peak = job.peak_gb()
     if not out.is_file():
         said = err.decode("utf-8", "replace").strip().splitlines()
-        return EngineResult(engine.name, version, problem=(
+        return EngineResult(engine.name, "", problem=(
             f"it stopped without an answer (exit code {process.returncode}; at most {peak} GB used of {cap:.1f})"
             + (f": {said[-1][:300]}" if said else "")))
-    result = EngineResult.from_dict(json.loads(out.read_text(encoding="utf-8")))
-    if not result.problem and use_cache:
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(out, cached)
+    return EngineResult.from_dict(json.loads(out.read_text(encoding="utf-8")))
+
+
+def _render_first(engine: Engine, copy: Path, work: Path, pages: list[int]) -> None:
+    """OCR engines share the page pictures; when several start at once, the first draws them and the others wait,
+    so no two processes write the same picture. They're drawn in the plug-in's own Python (.venv), whatever Python
+    started the reading, so a scan is straightened the same way every time (that Python has `deskew`)."""
+    if engine.kind not in ("ocr", "table", "describe"):
+        return
+    with _pages_lock:
+        missing = [n for n in pages if not (work / "pages" / f"p{n:04d}.png").is_file()]
+        if not missing:
+            return
+        python = ROOT / ".venv" / "Scripts" / "python.exe"
+        if not python.is_file():
+            from .engines import render
+
+            for number in missing:
+                render.page_image(copy, number, work)
+            return
+        done = subprocess.run([str(python), "-m", "pdf_crosscheck.worker", "--render", str(copy), str(work),
+                               ",".join(map(str, missing))], capture_output=True, text=True, timeout=60 + 20 * len(missing),
+                              env={**os.environ, "PYTHONPATH": str(ROOT / "src")}, creationflags=NO_WINDOW)
+        if done.returncode != 0:
+            said = (done.stderr or done.stdout).strip().splitlines()
+            raise RuntimeError(said[-1] if said else f"exit code {done.returncode}")
+
+
+def run_engine(engine: Engine, work: Path, copy: Path, digest: str, pages: list[int], use_cache: bool = True,
+               processes: int = 1, threads: int = 1, cap_gb: float | None = None) -> EngineResult:
+    """One engine's reading of `pages`, from the cache or by running it in `processes` worker processes of `threads`
+    threads each. Never raises: what went wrong is the result's `problem`."""
+    ok, version = engine.available()
+    if not ok:
+        return EngineResult(engine.name, "", problem=version)
+    if use_cache:
+        kept = cached(engine, digest, pages)
+        if kept:
+            return kept
+    _total, free = machine.memory_gb()
+    if free and free < engine.min_free_gb * 0.8:
+        return EngineResult(engine.name, version, problem=f"it needs about {engine.min_free_gb} GB of memory free, "
+                                                          f"and {free} GB is free now")
+    try:
+        _render_first(engine, copy, work, pages)
+    except Exception as error:  # noqa: BLE001 - a page that can't be rendered is this engine's problem, said
+        return EngineResult(engine.name, version, problem=f"the pages couldn't be drawn for OCR: {error}"[:300])
+    processes = max(1, min(processes, len(pages))) if engine.split else 1
+    cap = cap_gb or cap_for(engine, free)
+    if processes == 1:
+        result = _one_process(engine, work, copy, pages, cap, threads, "")
+    else:
+        chunks = [pages[i::processes] for i in range(processes)]
+        parts: list[EngineResult | None] = [None] * processes
+
+        def go(n: int) -> None:
+            parts[n] = _one_process(engine, work, copy, chunks[n], cap / processes + 0.3, 1, f"-{n}")
+
+        runners = [threading.Thread(target=go, args=(n,)) for n in range(processes)]
+        for t in runners:
+            t.start()
+        for t in runners:
+            t.join()
+        problems = [p.problem for p in parts if p and p.problem]
+        result = EngineResult(engine.name, version, sorted((pg for p in parts if p for pg in p.pages),
+                                                           key=lambda pg: pg.page),
+                              round(max((p.seconds for p in parts if p), default=0.0), 2),
+                              problems[0] if len(problems) == processes else "")
+        if problems and not result.problem:
+            # Some processes read their pages: those are kept; the others' pages carry why (and nothing is cached,
+            # below, so they're read again next time).
+            read = {pg.page for pg in result.pages}
+            infos = {i.page: i for i in pdfinfo.load(work / "pages.json")}
+            for number in pages:
+                if number not in read and number in infos:
+                    result.pages.append(PageReading(number, infos[number].width, infos[number].height,
+                                                    note=problems[0]))
+            result.pages.sort(key=lambda pg: pg.page)
+    result.version = result.version or version
+    complete = result.pages and len(result.pages) == len(pages) and not any(pg.note for pg in result.pages)
+    if not result.problem and use_cache and complete:
+        target = cache_file(digest, engine, result.version, pages)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(result.to_dict()), encoding="utf-8")
     return result
 
 

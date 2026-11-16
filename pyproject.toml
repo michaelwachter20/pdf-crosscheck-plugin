@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pdf-crosscheck-plugin"
-version = "0.1.0"
+version = "0.2.0"
 description = "Reads a PDF with every reader and OCR engine that fits the computer, cross-checks them word by word, and writes Markdown"
 readme = "README.md"
 license = { file = "LICENSE" }

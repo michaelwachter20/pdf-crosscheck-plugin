@@ -1,0 +1,158 @@
+"""Sizing a reading to the computer and to the PDF, then running it with the whole computer.
+
+**Which engines.** Every engine that is installed and fits the computer: one that needs more memory than the computer
+has at all is left out, and said so (on the 96 GB PC the heavy ones come in by themselves). Text engines read every
+page; OCR engines the scans and the pages with pictures, and the text pages too unless `fast`; table engines every
+page; the picture describer only pages with pictures.
+
+**How many at once.** Light engines run side by side while there is memory for them (each needs its `min_free_gb`
+free, and MARGIN_GB stays for everything else) and a core free for each; a heavy engine (a PyTorch model) runs alone,
+with every core. A `split` engine (one single-threaded page at a time) on a long PDF gets several processes, one per
+core it can have, each with its own share of the pages. Engines that thread themselves (ONNX, PyTorch) are told how
+many cores they may use. Free memory is looked at again before each start, so Project Analyzer reading a job at the
+same time is given room instead of crashing.
+
+**The estimate** adds each engine's time (its seconds per page on the 7 GB reference laptop, for its pages, shared
+between its processes, and for threaded engines scaled to the cores) the way the run will lay them out: heavy ones
+one after another, light ones in as many lanes as fit. It's an estimate: a scan with small print takes longer.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from dataclasses import dataclass, field
+
+from . import machine, runner
+from .engines import ENGINES, Engine
+from .model import EngineResult
+from .pdfinfo import PageInfo
+
+MARGIN_GB = 0.75
+REFERENCE_CORES = 12        # the reference laptop's logical cores, for scaling threaded engines' speed
+THREADED = {"onnxtr", "rapidocr", "easyocr", "florence", "img2table", "ocrmypdf"}
+
+
+@dataclass
+class Step:
+    engine: Engine
+    pages: list[int]
+    processes: int = 1
+    threads: int = 1
+    seconds: float = 0.0           # estimated
+    memory_gb: float = 0.0
+
+
+@dataclass
+class Plan:
+    steps: list[Step]
+    skipped: list[tuple[str, str]] = field(default_factory=list)    # (engine, why)
+    seconds: float = 0.0
+    lanes: int = 1
+    computer: str = ""
+
+    def describe(self) -> str:
+        minutes = self.seconds / 60
+        took = f"about {max(1, round(minutes))} minute{'s' if round(minutes) > 1 else ''}" if minutes >= 1 else \
+            "under a minute"
+        return (f"{len(self.steps)} engines, up to {self.lanes} at once on {self.computer}: {took}.")
+
+
+def pages_for(engine: Engine, infos: list[PageInfo], fast: bool) -> list[int]:
+    if engine.kind == "text":
+        return [i.page for i in infos]
+    if engine.kind == "ocr":
+        return [i.page for i in infos if i.kind != "text" or not fast]
+    if engine.kind == "table":
+        return [i.page for i in infos]
+    if engine.kind == "describe":
+        return [i.page for i in infos if i.pictures]
+    return []
+
+
+def make(names: list[str], infos: list[PageInfo], fast: bool = False, here: machine.Machine | None = None) -> Plan:
+    """The plan for reading these pages with these engines on this computer (see the module's description)."""
+    here = here or machine.this_machine()
+    cores = max(1, here.cores)
+    budget = max(0.5, here.free_gb - MARGIN_GB) if here.free_gb else 4.0
+    plan = Plan([], computer=here.describe())
+    for name in names:
+        engine = ENGINES[name]
+        ok, said = engine.available()
+        if not ok:
+            plan.skipped.append((name, said))
+            continue
+        if here.total_gb and engine.min_free_gb > here.total_gb - MARGIN_GB - 1.0:
+            plan.skipped.append((name, f"it needs about {engine.min_free_gb} GB of memory and this computer has "
+                                       f"{here.total_gb} GB in all"))
+            continue
+        pages = pages_for(engine, infos, fast)
+        if not pages:
+            continue
+        step = Step(engine, pages, memory_gb=engine.min_free_gb)
+        work = engine.seconds_per_page * len(pages)
+        if engine.split:
+            step.processes = max(1, min(len(pages), cores - 1, int(budget // max(engine.min_free_gb, 0.3)) or 1))
+            step.memory_gb = engine.min_free_gb * step.processes
+            work /= step.processes
+        elif name in THREADED or engine.heavy:
+            step.threads = cores
+            work *= REFERENCE_CORES / max(cores, 1) if cores > REFERENCE_CORES else 1.0
+        step.seconds = round(work + 3, 1)      # + starting the process and its Python
+        plan.steps.append(step)
+    heavy = [s for s in plan.steps if s.engine.heavy]
+    light = [s for s in plan.steps if not s.engine.heavy]
+    average = sum(s.memory_gb for s in light) / len(light) if light else 1.0
+    plan.lanes = max(1, min(cores, int(budget // max(average, 0.3)) or 1, len(light) or 1))
+    plan.seconds = sum(s.seconds for s in heavy) + max(sum(s.seconds for s in light) / plan.lanes,
+                                                       max((s.seconds for s in light), default=0.0))
+    return plan
+
+
+def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=print) -> dict[str, EngineResult]:
+    """Run the plan: light steps side by side as memory and cores allow, heavy ones alone. `say` gets a line as each
+    engine starts and ends."""
+    results: dict[str, EngineResult] = {}
+    lock = threading.Lock()
+    running: list[Step] = []
+    cores = os.cpu_count() or 1
+    pending = sorted(plan.steps, key=lambda s: (s.engine.heavy, -s.seconds))
+    total = len(pending)
+    done = [0]
+
+    def run(step: Step) -> None:
+        name = step.engine.name
+        started = time.monotonic()
+        result = runner.run_engine(step.engine, work, copy, digest, step.pages, use_cache=use_cache,
+                                   processes=step.processes, threads=step.threads)
+        with lock:
+            results[name] = result
+            running.remove(step)
+            done[0] += 1
+            said = (f"not used: {result.problem}" if result.problem else
+                    f"{sum(len(p.words) for p in result.pages)} words, {sum(len(p.tables) for p in result.pages)} "
+                    f"tables in {round(time.monotonic() - started, 1)} s")
+            say(f"[{done[0]}/{total}] {step.engine.title}: {said}")
+
+    threads: list[threading.Thread] = []
+    while pending:
+        with lock:
+            step = pending[0]
+            free = machine.memory_gb()[1] or 4.0
+            used_cores = sum(s.processes * max(s.threads, 1) if not s.engine.heavy else cores for s in running)
+            heavy_running = any(s.engine.heavy for s in running)
+            fits = (not running) or (
+                not step.engine.heavy and not heavy_running
+                and step.memory_gb + MARGIN_GB <= free and used_cores + step.processes <= cores)
+            if fits:
+                pending.pop(0)
+                running.append(step)
+                thread = threading.Thread(target=run, args=(step,), daemon=True)
+                threads.append(thread)
+                thread.start()
+        if not fits:
+            time.sleep(0.25)
+    for thread in threads:
+        thread.join()
+    return results

@@ -17,3 +17,5 @@ dist/
 *.review.md
 out/
 work/
+.venv*/
+tools/

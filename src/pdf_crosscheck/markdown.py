@@ -48,11 +48,16 @@ def _element(document: Document, element: Element, marks: bool) -> str:
         width = max(len(r) for r in rows)
         rows = [r + [" "] * (width - len(r)) for r in rows]
         lines = ["| " + " | ".join(rows[0]) + " |", "|" + "---|" * width]
-        return "\n".join(lines + ["| " + " | ".join(r) + " |" for r in rows[1:]])
+        table = "\n".join(lines + ["| " + " | ".join(r) + " |" for r in rows[1:]])
+        if element.flag and marks:
+            table += f"\n\n*The table finders didn't agree on this table's rows and columns [?{element.flag}].*"
+        return table
     if element.kind == "figure":
         box = element.box
         size = f'{(box[2] - box[0]) / 72:.1f}" x {(box[3] - box[1]) / 72:.1f}"' if box else ""
         lines = [f"> **Picture** ({size})" + (f": {_words(element.caption, marks)}" if element.caption else "")]
+        if element.description:
+            lines.append(f"> Description (written by a model, not checked): {element.description}")
         if element.tokens:
             lines.append(f"> Text in it: {_words(element.tokens, marks)}")
         return "\n".join(lines)

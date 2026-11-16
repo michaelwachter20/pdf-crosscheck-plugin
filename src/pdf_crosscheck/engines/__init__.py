@@ -1,24 +1,40 @@
 """The registry of engines: who they are, which family they belong to, how much their vote counts, what they need.
 
+**Kinds.** `text` engines read the text layer, `ocr` engines read the page's picture, `table` engines only find
+tables (their grids are compared with each other, compose.py), `describe` engines write a sentence about each
+picture (Florence-2).
+
 **Families.** Readers built on the same engine make the same mistakes, so they vote once: pdfplumber is built on
-pdfminer, LiteParse's and OCRmyPDF's OCR is Tesseract, RapidOCR runs PaddleOCR's models. A family's vote goes to its
-best-weighted member's reading (align.py).
+pdfminer, LiteParse on PDFium, OCRmyPDF's OCR is Tesseract. A family's vote goes to its best-weighted member's
+reading (align.py).
 
 **Weights** are per kind of page (pdfinfo.py). On a text page the text-layer readers carry the vote and OCR counts
-lightly (0.3): three text-layer families that agree can't be outvoted by OCR, but OCR still decides when the text
-layer is garbled (those readers then abstain). On a scan only OCR votes.
+lightly (0.3): the text-layer families that agree can't be outvoted by OCR, but OCR still decides when the text layer
+is garbled (those readers then abstain). On a scan only OCR votes.
 
-**Memory.** `min_free_gb` is what an engine needs free before it starts; runner.py also caps it there, so a big model
-that grows past it is stopped instead of taking the computer down.
+**What an engine needs** sizes the work to the computer (plan.py): `min_free_gb` is the memory it must have free to
+start (and its cap, with room to grow, runner.py); `seconds_per_page` is its speed on the 7 GB reference laptop, for
+the time estimate; `heavy` engines run alone, light ones side by side; `split` engines read one page at a time
+single-threaded, so a long PDF is split between several of their processes, one per core that's free.
 
-Each engine is a function `read(pdf, pages, work, infos) -> list[PageReading]` in its module, run in a process of its
-own by worker.py, and an `available() -> (ok, version or why not)`.
+**Pythons.** Most engines run in the plug-in's own Python (.venv); the ones that need PyTorch in .venv-torch, so its
+size and pinned packages never touch the others. `python` names that folder ("" = the Python running this).
+
+Each engine is a function `read_<name>(pdf, pages, work, infos) -> list[PageReading]` in its module, run in a process
+of its own by worker.py, and an `available_<name>() -> (ok, version or why not)`.
 """
 
 from __future__ import annotations
 
 import importlib
+import json
+import subprocess
+import sys
 from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]     # the plug-in's folder (src/pdf_crosscheck/engines -> the folder)
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 @dataclass(frozen=True)
@@ -26,49 +42,136 @@ class Engine:
     name: str
     title: str
     family: str
-    kind: str                                   # "text" (reads the text layer) or "ocr" (reads the page's picture)
+    kind: str                                   # text, ocr, table or describe
     module: str
     weight: dict = field(default_factory=dict)  # page kind -> weight; a kind left out: the engine doesn't vote there
-    min_free_gb: float = 0.5
-    seconds_per_page: float = 10.0              # the timeout is this per page, plus a minute
-    source: str = ""                            # where it comes from, for the "what's installed" list
+    min_free_gb: float = 0.3
+    seconds_per_page: float = 0.2
+    heavy: bool = False
+    split: bool = False
+    python: str = ".venv"
+    source: str = ""                            # where it comes from, for the "engines" list
     license: str = ""
+
+    def function(self, prefix: str):
+        return getattr(importlib.import_module(self.module), prefix + self.name.replace("-", "_"))
 
     def reader(self):
         """The module's read function, imported only in the worker process that runs it."""
-        return getattr(importlib.import_module(self.module), "read_" + self.name.replace("-", "_"))
+        return self.function("read_")
+
+    def interpreter(self) -> Path:
+        """The Python this engine runs in: its own folder's, else the one running now."""
+        if self.python:
+            own = ROOT / self.python / "Scripts" / "python.exe"
+            if own.is_file():
+                return own
+        return Path(sys.executable)
 
     def available(self) -> tuple[bool, str]:
-        try:
-            check = getattr(importlib.import_module(self.module), "available_" + self.name.replace("-", "_"))
-            return check()
-        except Exception as error:  # noqa: BLE001 - a broken install is "not available", with why
-            return False, f"{type(error).__name__}: {error}"
+        """(ready, its version) or (False, why not). Asked in the engine's own Python when that isn't this one, so
+        PyTorch never has to be importable here. Remembered for the rest of this process."""
+        if self.name in _checked:
+            return _checked[self.name]
+        if self.interpreter().resolve() == Path(sys.executable).resolve():
+            answer = check_here(self)
+        else:
+            answer = _check_there(self)
+        _checked[self.name] = answer
+        return answer
 
 
-TEXT_WEIGHTS = {"text": 1.0, "mixed": 1.0}
-OCR_WEIGHTS = {"text": 0.3, "mixed": 0.3, "scan": 1.0, "picture": 1.0}
+_checked: dict[str, tuple[bool, str]] = {}
+
+
+def check_here(engine: Engine) -> tuple[bool, str]:
+    try:
+        ok, said = engine.function("available_")()
+        return bool(ok), str(said)
+    except Exception as error:  # noqa: BLE001 - a broken install is "not available", with why
+        return False, f"{type(error).__name__}: {error}"[:300]
+
+
+def _check_there(engine: Engine) -> tuple[bool, str]:
+    src = str(ROOT / "src")
+    try:
+        done = subprocess.run([str(engine.interpreter()), "-m", "pdf_crosscheck.worker", "--check", engine.name],
+                              capture_output=True, text=True, timeout=180, creationflags=NO_WINDOW,
+                              env={**__import__("os").environ, "PYTHONPATH": src})
+        answer = json.loads(done.stdout.strip().splitlines()[-1])
+        return bool(answer["ok"]), str(answer["said"])
+    except (OSError, ValueError, IndexError, KeyError, subprocess.TimeoutExpired) as error:
+        return False, f"its Python couldn't say ({type(error).__name__})"
+
+
+TEXT = {"text": 1.0, "mixed": 1.0}
+TEXT_LOOSE = {"text": 0.9, "mixed": 0.9}       # a second reader of a family, or one whose output is reworked
+OCR = {"text": 0.3, "mixed": 0.3, "scan": 1.0, "picture": 1.0}
+OCR_LOOSE = {"text": 0.3, "mixed": 0.3, "scan": 0.9, "picture": 0.9}
+PY = "Python package (pypi.org)"
 
 ENGINES: dict[str, Engine] = {e.name: e for e in (
-    Engine("pdfplumber", "pdfplumber", "pdfminer", "text", "pdf_crosscheck.engines.textlayer", TEXT_WEIGHTS,
-           source="Python package (pypi.org)", license="MIT"),
-    Engine("pdfminer", "pdfminer.six", "pdfminer", "text", "pdf_crosscheck.engines.textlayer",
-           {"text": 0.9, "mixed": 0.9}, source="Python package, comes with pdfplumber", license="MIT"),
-    Engine("pypdfium2", "PDFium (pypdfium2)", "pdfium", "text", "pdf_crosscheck.engines.textlayer", TEXT_WEIGHTS,
-           seconds_per_page=5, source="Python package (pypi.org)", license="Apache-2.0 / BSD"),
-    Engine("pdfcraft", "PdfCraft text", "pdfcraft", "text", "pdf_crosscheck.engines.pdfcraft", TEXT_WEIGHTS,
-           seconds_per_page=5, source="ArtCraft's PdfCraft (installed separately)", license="PdfCraft's"),
-    Engine("tesseract", "Tesseract OCR", "tesseract", "ocr", "pdf_crosscheck.engines.tesseract", OCR_WEIGHTS,
-           min_free_gb=0.5, seconds_per_page=60, source="Tesseract (UB Mannheim build for Windows)",
+    # --- the text layer -------------------------------------------------------------------------------------------
+    Engine("pdfplumber", "pdfplumber", "pdfminer", "text", "pdf_crosscheck.engines.textlayer", TEXT,
+           source=PY, license="MIT"),
+    Engine("pdfminer", "pdfminer.six", "pdfminer", "text", "pdf_crosscheck.engines.textlayer", TEXT_LOOSE,
+           seconds_per_page=0.3, source="Python package, comes with pdfplumber", license="MIT"),
+    Engine("pypdfium2", "PDFium (pypdfium2)", "pdfium", "text", "pdf_crosscheck.engines.textlayer", TEXT,
+           source=PY, license="Apache-2.0 / BSD"),
+    Engine("pypdf", "pypdf", "pypdf", "text", "pdf_crosscheck.engines.more_text", TEXT, seconds_per_page=0.3,
+           source=PY, license="BSD"),
+    Engine("pymupdf", "PyMuPDF (MuPDF)", "mupdf", "text", "pdf_crosscheck.engines.more_text", TEXT,
+           source=PY, license="AGPL-3.0 (used here locally)"),
+    Engine("poppler", "Poppler pdftotext", "xpdf", "text", "pdf_crosscheck.engines.more_text", TEXT,
+           source="Poppler for Windows (tools folder)", license="GPL-2.0"),
+    Engine("pdfcraft", "PdfCraft text", "pdfcraft", "text", "pdf_crosscheck.engines.pdfcraft", TEXT,
+           source="ArtCraft's PdfCraft (installed separately)", license="PdfCraft's"),
+    Engine("liteparse", "LiteParse", "pdfium", "text", "pdf_crosscheck.engines.node_engines", TEXT_LOOSE,
+           seconds_per_page=0.3, source="npm @llamaindex/liteparse (tools folder)", license="Apache-2.0"),
+    Engine("pdf2md", "pdf2md (PDF.js)", "pdfjs", "text", "pdf_crosscheck.engines.node_engines", TEXT_LOOSE,
+           seconds_per_page=0.3, source="npm @opendocsg/pdf2md (tools folder)", license="MIT"),
+    Engine("opendataloader", "OpenDataLoader PDF", "verapdf", "text", "pdf_crosscheck.engines.opendataloader", TEXT,
+           min_free_gb=0.6, seconds_per_page=0.5, source="Python package + Java runtime (tools folder)",
            license="Apache-2.0"),
-    # PdfCraft is a clean-room Rust reimplementation, so its OCR is taken as its own family. If a test ever shows
-    # it reads exactly like another engine, it joins that family.
-    Engine("pdfcraft-ocr", "PdfCraft OCR", "pdfcraft-ocr", "ocr", "pdf_crosscheck.engines.pdfcraft", OCR_WEIGHTS,
-           min_free_gb=1.0, seconds_per_page=60, source="ArtCraft's PdfCraft (installed separately)",
+    # --- OCR ------------------------------------------------------------------------------------------------------
+    Engine("tesseract", "Tesseract OCR", "tesseract", "ocr", "pdf_crosscheck.engines.tesseract", OCR,
+           min_free_gb=0.4, seconds_per_page=3, split=True, source="Tesseract (UB Mannheim build for Windows)",
+           license="Apache-2.0"),
+    # OCRmyPDF straightens the page first and its OCR is Tesseract: one family with it, often its better reading
+    # on a tilted scan.
+    Engine("ocrmypdf", "OCRmyPDF (Tesseract, straightened)", "tesseract", "ocr", "pdf_crosscheck.engines.more_ocr",
+           {"text": 0.3, "mixed": 0.3, "scan": 1.05, "picture": 1.0}, min_free_gb=0.6, seconds_per_page=5, split=True,
+           source=PY + " + Tesseract", license="MPL-2.0"),
+    # PdfCraft is a clean-room Rust reimplementation, so its OCR is taken as its own family.
+    Engine("pdfcraft-ocr", "PdfCraft OCR", "pdfcraft-ocr", "ocr", "pdf_crosscheck.engines.pdfcraft", OCR_LOOSE,
+           min_free_gb=0.8, seconds_per_page=2, source="ArtCraft's PdfCraft (installed separately)",
            license="PdfCraft's"),
+    Engine("windows-ocr", "Windows OCR", "windows", "ocr", "pdf_crosscheck.engines.more_ocr", OCR,
+           seconds_per_page=1, split=True, source="Built into Windows 10/11 (WinRT packages from pypi.org)",
+           license="Windows'"),
+    Engine("onnxtr", "docTR (OnnxTR)", "doctr", "ocr", "pdf_crosscheck.engines.more_ocr", OCR,
+           min_free_gb=1.2, seconds_per_page=6, source=PY + "; models from Hugging Face", license="Apache-2.0"),
+    Engine("rapidocr", "PaddleOCR models (RapidOCR)", "paddle", "ocr", "pdf_crosscheck.engines.more_ocr", OCR,
+           min_free_gb=0.8, seconds_per_page=4, source=PY + "; PaddleOCR's models", license="Apache-2.0"),
+    Engine("easyocr", "EasyOCR", "easyocr", "ocr", "pdf_crosscheck.engines.torch_engines", OCR_LOOSE,
+           min_free_gb=1.5, seconds_per_page=15, heavy=True, python=".venv-torch",
+           source=PY + " (PyTorch, CPU)", license="Apache-2.0"),
+    # --- tables ---------------------------------------------------------------------------------------------------
+    Engine("camelot", "Camelot (ruled tables)", "camelot", "table", "pdf_crosscheck.engines.tables",
+           min_free_gb=0.5, seconds_per_page=1, source=PY, license="MIT"),
+    Engine("tabula", "Tabula", "tabula", "table", "pdf_crosscheck.engines.tables", min_free_gb=0.6,
+           seconds_per_page=1, source=PY + " + Java runtime", license="MIT"),
+    Engine("img2table", "img2table (tables in scans)", "img2table", "table", "pdf_crosscheck.engines.tables",
+           min_free_gb=0.8, seconds_per_page=4, source=PY + " (OpenCV, with Tesseract)", license="MIT"),
+    # --- pictures -------------------------------------------------------------------------------------------------
+    Engine("florence", "Florence-2 (describes pictures)", "florence", "describe", "pdf_crosscheck.engines.torch_engines",
+           min_free_gb=1.2, seconds_per_page=10, heavy=True, python=".venv-torch",
+           source="Weights florence-community/Florence-2-base from Hugging Face (PyTorch, CPU)", license="MIT"),
 )}
 
 # Which text-layer engine gives a page its structure (headings, paragraphs, tables), best first, and which OCR engine
 # does on a scan. The first one that read the page is used; the others only vote on its words.
-STRUCTURE_TEXT = ("pdfplumber", "pypdfium2", "pdfminer", "pdfcraft")
-STRUCTURE_OCR = ("tesseract", "pdfcraft-ocr")
+STRUCTURE_TEXT = ("pdfplumber", "pymupdf", "pypdfium2", "poppler", "pdfminer", "liteparse", "pdfcraft")
+STRUCTURE_OCR = ("tesseract", "ocrmypdf", "onnxtr", "rapidocr", "windows-ocr", "easyocr", "pdfcraft-ocr")
+# Table engines whose grids give a page its tables, best first (pdfplumber's and PyMuPDF's come with their words).
+STRUCTURE_TABLES = ("pdfplumber", "pymupdf", "camelot", "tabula", "img2table")

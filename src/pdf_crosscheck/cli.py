@@ -6,7 +6,8 @@
 
 `read` writes NAME.md, NAME.review.md and NAME.json into the output folder (default Documents\\PDF Crosscheck). The
 output folder may not be the PDF's own folder or inside it: a PDF in a job folder leaves that folder untouched.
-`--fast` doesn't OCR pages that have a clean text layer (OCR still reads scans and pictures).
+`--fast` doesn't OCR pages that have a clean text layer (OCR still reads scans and pictures). Before reading it says
+the plan (plan.py): which engines, how many at once on this computer, about how long; `--plan` stops there.
 """
 
 from __future__ import annotations
@@ -15,8 +16,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import __version__, compose, machine, markdown, pdfinfo, runner
+from . import __version__, compose, machine, markdown, pdfinfo, plan, runner
 from .engines import ENGINES
+from .model import EngineResult
 
 
 def default_out() -> Path:
@@ -57,21 +59,22 @@ def cmd_read(args) -> int:
         pdfinfo.save(infos, work / "pages.json")
         kinds = {k: sum(1 for i in infos if i.kind == k) for k in ("text", "mixed", "scan")}
         print(f"{pdf.name}: {len(pages)} page{'s' if len(pages) != 1 else ''} "
-              f"({', '.join(f'{n} {k}' for k, n in kinds.items() if n)}). Reading with {len(wanted)} engines, one at a "
-              "time.", flush=True)
-        ocr_pages = [i.page for i in infos if i.kind != "text" or not args.fast]
-        results = {}
-        for n, name in enumerate(wanted, start=1):
-            engine = ENGINES[name]
-            these = pages if engine.kind == "text" else ocr_pages
-            if not these:
-                continue
-            print(f"[{n}/{len(wanted)}] {engine.title}...", end=" ", flush=True)
-            result = runner.run_engine(engine, work, copy, digest, these, use_cache=not args.again)
-            results[name] = result
-            print(f"not used: {result.problem}" if result.problem else
-                  f"{sum(len(p.words) for p in result.pages)} words in {result.seconds} s", flush=True)
-        if not any(not r.problem for r in results.values()):
+              f"({', '.join(f'{n} {k}' for k, n in kinds.items() if n)}).", flush=True)
+        reading = plan.make(wanted, infos, fast=args.fast)
+        print(f"Plan: {reading.describe()}", flush=True)
+        for step in reading.steps:
+            how = (f"{step.processes} processes" if step.processes > 1 else
+                   f"{step.threads} cores" if step.threads > 1 else "1 core")
+            print(f"  {step.engine.title}: {len(step.pages)} pages, {how}, about {round(step.seconds)} s", flush=True)
+        for name, why in reading.skipped:
+            print(f"  not used: {ENGINES[name].title}: {why}", flush=True)
+        if args.plan:
+            return 0
+        results = plan.execute(reading, work, copy, digest, use_cache=not args.again,
+                               say=lambda line: print(line, flush=True))
+        for name, why in reading.skipped:
+            results.setdefault(name, EngineResult(name, "", problem=why))
+        if not any(not r.problem and r.pages for r in results.values()):
             print("No engine could read it.")
             return 1
         own_title = pdfinfo.title(copy)
@@ -95,8 +98,10 @@ def cmd_engines(args) -> int:
     for engine in ENGINES.values():
         ok, said = engine.available()
         state = f"ready, {said}" if ok else f"not available: {said}"
-        print(f"  {engine.name:13} {engine.kind:4}  family {engine.family:12} {state}")
-        print(f"  {'':13} from: {engine.source}; license: {engine.license}")
+        needs = (f"needs {engine.min_free_gb} GB free" + (", runs alone" if engine.heavy else "")
+                 + (", split across cores on long PDFs" if engine.split else ""))
+        print(f"  {engine.name:15} {engine.kind:8} family {engine.family:12} {state}")
+        print(f"  {'':15} {needs}; from: {engine.source}; license: {engine.license}")
     return 0
 
 
@@ -119,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fast", action="store_true", help="don't OCR pages with a clean text layer")
     p.add_argument("--no-marks", action="store_true", help="leave the [?n] marks out of the Markdown")
     p.add_argument("--again", action="store_true", help="read again, not from the cache")
+    p.add_argument("--plan", action="store_true", help="only say which engines would run, how, and how long")
     p.set_defaults(run=cmd_read)
     sub.add_parser("engines", help="the engines on this computer").set_defaults(run=cmd_engines)
     sub.add_parser("machine", help="this computer's memory and cores").set_defaults(run=cmd_machine)

@@ -1,5 +1,6 @@
 """One engine's reading, in a process of its own: `python -m pdf_crosscheck.worker ENGINE PDF OUT.json WORK
---pages 1,2,3`. runner.py starts it under a memory cap and reads OUT.json; a crash or a cap reached ends only this
+--pages 1,2,3`; `--check ENGINE` only says whether the engine is ready here, as one JSON line (engines.available asks
+an engine's own Python that way); `--render PDF WORK 1,2,3` draws the pages' pictures for OCR (runner.py). runner.py starts it under a memory cap and reads OUT.json; a crash or a cap reached ends only this
 process. OUT.json is written whole and then renamed into place, so a half-written reading is never taken."""
 
 from __future__ import annotations
@@ -16,6 +17,19 @@ from .model import EngineResult
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--check"] and len(argv) == 2:
+        from .engines import check_here
+
+        ok, said = check_here(ENGINES[argv[1]])
+        print(json.dumps({"ok": ok, "said": said}))
+        return 0
+    if argv[:1] == ["--render"] and len(argv) == 4:
+        from .engines import render
+
+        for number in argv[3].split(","):
+            render.page_image(Path(argv[1]), int(number), Path(argv[2]))
+        return 0
     parser = argparse.ArgumentParser(prog="pdf_crosscheck.worker")
     parser.add_argument("engine", choices=sorted(ENGINES))
     parser.add_argument("pdf")
@@ -26,7 +40,9 @@ def main(argv: list[str] | None = None) -> int:
     engine = ENGINES[args.engine]
     pdf, out, work = Path(args.pdf), Path(args.out), Path(args.work)
     pages = [int(p) for p in args.pages.split(",")]
-    ok, version = engine.available()
+    from .engines import check_here
+
+    ok, version = check_here(engine)
     started = time.monotonic()
     if not ok:
         result = EngineResult(engine.name, "", problem=version)

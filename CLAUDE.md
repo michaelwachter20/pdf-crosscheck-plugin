@@ -19,7 +19,9 @@ PDF (only read) -> copied into a work folder -> engines (each in its own process
 | `src/pdf_crosscheck/model.py` | The common format every engine reports in (`Word`, `TableGrid`, `PageReading`, `EngineResult`) |
 | `src/pdf_crosscheck/pdfinfo.py` | Sorting each page: real text layer, scan, or text with pictures that need OCR |
 | `src/pdf_crosscheck/engines/` | One module per kind of reader; `__init__.py` is the registry (family, kind, weight, memory) |
-| `src/pdf_crosscheck/runner.py`, `worker.py`, `limits.py` | Running each engine in its own process with a memory cap, the cache |
+| `src/pdf_crosscheck/plan.py`, `machine.py` | Sizing a reading to the computer and the PDF: which engines, how many at once, the estimate |
+| `src/pdf_crosscheck/runner.py`, `worker.py`, `limits.py` | Running each engine in its own process (and Python) with a memory cap, the cache |
+| `requirements/engines.txt`, `requirements/torch.txt`, `tools/` | The engines' packages for `.venv` and `.venv-torch`; programs unpacked in `tools/` (not in Git) |
 | `src/pdf_crosscheck/tokens.py` | Normalizing words for comparing; which words are important (numbers, stations, "not") |
 | `src/pdf_crosscheck/align.py` | Lining readings up and voting |
 | `src/pdf_crosscheck/compose.py`, `markdown.py` | The document, and the files written |

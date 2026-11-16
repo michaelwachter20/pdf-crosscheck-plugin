@@ -15,8 +15,15 @@ read the region; the other readers only vote on its words. Each pivot word keeps
 where the pivot's word was: in a table cell, a heading, a paragraph. Words the pivot missed that the vote kept go
 right after the pivot word before them.
 
-Known limits for now: columns are read across (line by line over the whole width); tables are found on text pages
-only (pdfplumber's ruled tables); a picture is described by its size, caption and the text in it.
+**Tables** come from the table finders (engines.STRUCTURE_TABLES): pdfplumber's and PyMuPDF's with their words,
+Camelot and Tabula on text pages, img2table on scans. Grids that cover the same place (overlapping by half) are one
+table; its grid is the first finder's in that order, and when the finders that looked disagree on its number of
+rows and columns, or some saw no table there, the table is marked and the review says what each saw. The words in
+its cells are still voted on, word by word, like any other.
+
+**Pictures** are described by their size, caption, the text in them, and a describe engine's sentence (Florence-2).
+
+Known limits for now: columns are read across (line by line over the whole width).
 """
 
 from __future__ import annotations
@@ -26,7 +33,7 @@ import statistics
 from dataclasses import dataclass, field
 
 from . import align
-from .engines import ENGINES, STRUCTURE_OCR, STRUCTURE_TEXT
+from .engines import ENGINES, STRUCTURE_OCR, STRUCTURE_TABLES, STRUCTURE_TEXT
 from .model import Box, EngineResult, PageReading, TableGrid, Word, inside
 from .pdfinfo import PageInfo
 
@@ -38,6 +45,7 @@ CAPTION_GAP = 30.0          # points between a picture and its caption, at most
 class Token:
     text: str
     flag: int | None = None            # the number of the review entry this word belongs to
+    word: Word | None = None           # the chosen reader's own word, when it knows where it is: the token goes there
 
 
 @dataclass
@@ -62,6 +70,8 @@ class Element:
     rows: list[list[list[Token]]] = field(default_factory=list)
     caption: list[Token] = field(default_factory=list)
     box: Box | None = None
+    description: str = ""              # a picture's, written by a describe engine (Florence-2)
+    flag: int | None = None            # a table whose finders disagreed: its review entry
 
 
 @dataclass
@@ -125,6 +135,20 @@ def in_order(words: list[Word]) -> list[Word]:
 
 # --- one region ------------------------------------------------------------------------------------------------------
 
+def _close(box: Box, near: list[Box]) -> bool:
+    """True when `box` lies within the area of the `near` boxes grown by a line height (at least 6 points), and four
+    line heights sideways.
+
+    >>> _close((10, 100, 40, 110), [(0, 95, 60, 108)]), _close((10, 200, 40, 210), [(0, 95, 60, 108)])
+    (True, False)
+    """
+    x0, top = min(b[0] for b in near), min(b[1] for b in near)
+    x1, bottom = max(b[2] for b in near), max(b[3] for b in near)
+    grow = max(6.0, max(b[3] - b[1] for b in near))
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    return x0 - grow * 4 <= cx <= x1 + grow * 4 and top - grow <= cy <= bottom + grow
+
+
 def _voters(readings: dict[str, list[Word]], kind: str) -> list[tuple[str, align.Voter, list[Word]]]:
     found = []
     for engine, words in readings.items():
@@ -150,6 +174,7 @@ def _region(readings: dict[str, list[Word]], kind: str, order: tuple[str, ...], 
     pivot_name = ranked[0] if ranked else max(voters, key=lambda x: len(x[2]))[0]
     pivot_words = next(w for e, _v, w in voters if e == pivot_name)
     pivot_voter = next(v for e, v, _w in voters if e == pivot_name)
+    ordered = {e: w for e, _v, w in voters}
     others = [v for e, v, _w in voters if e != pivot_name]
     segments = align.vote(pivot_voter, others)
     became: list[list[Token]] = [[] for _ in pivot_words]
@@ -166,7 +191,16 @@ def _region(readings: dict[str, list[Word]], kind: str, order: tuple[str, ...], 
             stats.single += 1
         elif seg.agreement >= 0.999:
             stats.unanimous += 1
-        tokens = [Token(t, flag_no) for t in seg.chosen] or ([Token("", flag_no)] if flag_no else [])
+        # Each chosen word keeps where its reader saw it, so it lands in the right cell or line even when the
+        # pivot's own words there were junk the vote threw out ("-{ Structure __|" against "Structure").
+        # A reader's own position is trusted only near the pivot words it replaces (within a line or so): readers
+        # that order a heading and a table header differently mustn't move a word from one to the other.
+        own = ordered.get(seg.speaker, [])[seg.span[0]:seg.span[1]]
+        near = [w.box for w in pivot_words[seg.start:seg.end] if w.box]
+        placed = (len(own) == len(seg.chosen) and all(w.box for w in own)
+                  and (not near or all(_close(w.box, near) for w in own)))
+        tokens = ([Token(t, flag_no, own[i] if placed else None) for i, t in enumerate(seg.chosen)]
+                  or ([Token("", flag_no)] if flag_no else []))
         if seg.start == seg.end:
             before[seg.start] += tokens
         elif len(tokens) == seg.end - seg.start:
@@ -226,10 +260,16 @@ def _paragraphs(lines: list[list[tuple[Word, list[Token]]]], body: float) -> lis
 
 
 def _structure(pivot_words: list[Word], became, before, tables: list[TableGrid], body: float) -> list[Element]:
-    """Headings, paragraphs and tables from the pivot's words and what each became."""
-    placed: list[tuple[Word, list[Token]]] = [(w, before[i] + became[i]) for i, w in enumerate(pivot_words)]
-    if before[len(pivot_words)] and placed:
-        placed[-1] = (placed[-1][0], placed[-1][1] + before[len(pivot_words)])
+    """Headings, paragraphs and tables from the voted words: each token where its own reader saw it (Token.word),
+    else where the pivot word it replaced was."""
+    groups: dict[int, tuple[Word, list[Token]]] = {}
+    for i, word in enumerate(pivot_words):
+        tail = before[len(pivot_words)] if i == len(pivot_words) - 1 else []
+        for token in before[i] + became[i] + tail:
+            anchor = token.word if token.word is not None and token.word.box else word
+            groups.setdefault(id(anchor), (anchor, []))[1].append(token)
+    placed: list[tuple[Word, list[Token]]] = list(groups.values())
+    pivot_words = [w for w, _t in placed]
     elements: list[Element] = []
     cells: dict[int, dict[tuple[int, int], list[Token]]] = {}
     loose: list[int] = []
@@ -250,11 +290,72 @@ def _structure(pivot_words: list[Word], became, before, tables: list[TableGrid],
     return elements
 
 
-def _figures(info: PageInfo, elements: list[Element], picture_tokens: list[list[Token]]) -> list[Element]:
+def overlap(a: Box, b: Box) -> float:
+    """How much two boxes overlap: the shared area over the smaller box's area (0 to 1).
+
+    >>> overlap((0, 0, 10, 10), (5, 0, 15, 10)), overlap((0, 0, 10, 10), (20, 20, 30, 30))
+    (0.5, 0.0)
+    """
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    smaller = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])) or 1.0
+    return round(w * h / smaller, 3)
+
+
+def _shape(table: TableGrid) -> str:
+    return f"{len(table.rows)} rows x {max((len(r) for r in table.rows), default=0)} columns"
+
+
+def page_tables(readings: dict[str, PageReading], info: PageInfo,
+                flags: list[Flag]) -> list[tuple[TableGrid, int | None]]:
+    """The page's tables, each with the number of its review entry when its finders disagreed (see the module's
+    description). A finder looked at this page when it ran on it and finds tables on its kind of page (img2table on
+    scans, the others on text and mixed pages)."""
+    looked = [e for e in STRUCTURE_TABLES if e in readings and (e == "img2table") == (info.kind == "scan")]
+    clusters: list[list[tuple[str, TableGrid]]] = []
+    for engine in looked:
+        for table in readings[engine].tables:
+            if not table.rows:
+                continue
+            home = next((c for c in clusters if overlap(c[0][1].box, table.box) >= 0.5), None)
+            if home is None:
+                clusters.append([(engine, table)])
+            elif engine not in {e for e, _t in home}:
+                home.append((engine, table))
+    chosen = []
+    for n, cluster in enumerate(clusters, start=1):
+        lead_engine, lead = cluster[0]
+        saw = {e: _shape(t) for e, t in cluster}
+        saw.update({e: "no table here" for e in looked if e not in saw})
+        agree = sum(1 for v in saw.values() if v == saw[lead_engine])
+        flag_no = None
+        if len(saw) > 1 and agree < len(saw):
+            flag_no = len(flags) + 1
+            flags.append(Flag(flag_no, info.page, f"table {n}", "", saw[lead_engine], "", round(agree / len(saw), 3),
+                              False, saw))
+        chosen.append((lead, flag_no))
+    return chosen
+
+
+def _describe(readings: dict[str, PageReading], box: Box) -> str:
+    """A describe engine's sentence for the picture in `box` ("" when none wrote one)."""
+    for engine, reading in readings.items():
+        if ENGINES.get(engine) and ENGINES[engine].kind == "describe":
+            for picture in reading.pictures:
+                if overlap(tuple(picture["box"]), box) >= 0.8 and picture.get("text"):
+                    return picture["text"]
+    return ""
+
+
+def _figures(info: PageInfo, elements: list[Element], picture_tokens: list[list[Token]],
+             readings: dict[str, PageReading] | None = None) -> list[Element]:
     """A figure element per picture, taking its caption from the paragraph just below (or above) it."""
     figures = []
     for n, box in enumerate(info.pictures):
-        figure = Element("figure", box[1], tokens=picture_tokens[n] if n < len(picture_tokens) else [], box=box)
+        figure = Element("figure", box[1], tokens=picture_tokens[n] if n < len(picture_tokens) else [], box=box,
+                         description=_describe(readings or {}, box))
         for element in sorted(elements, key=lambda e: abs(e.top - box[3])):
             if element.kind != "paragraph" or not element.tokens:
                 continue
@@ -271,13 +372,15 @@ def _figures(info: PageInfo, elements: list[Element], picture_tokens: list[list[
 def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[Flag], body: float) -> PageDoc:
     readings: dict[str, PageReading] = {e: r.page(info.page) for e, r in results.items() if r.page(info.page)}
     stats = PageDoc(info.page, info.kind, [], {})
-    pdfplumber_tables = readings["pdfplumber"].tables if "pdfplumber" in readings else []
+    tables = page_tables(readings, info, flags)
+    grids = [t for t, _f in tables]
     if info.kind == "scan":
         region = _region({e: r.words for e, r in readings.items()}, "scan", STRUCTURE_OCR, info.page, "page", flags,
                          stats)
         if region:
             stats.voters["page"] = region[3]
-            stats.elements = _structure(region[0], region[1], region[2], [], body)
+            stats.elements = sorted(_structure(region[0], region[1], region[2], grids, body), key=lambda e: e.top)
+            _mark_tables(stats.elements, tables)
         else:
             stats.notes.append("No engine could read this page.")
         return stats
@@ -288,7 +391,8 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
     elements: list[Element] = []
     if region:
         stats.voters["text"] = region[3]
-        elements = _structure(region[0], region[1], region[2], pdfplumber_tables, body)
+        elements = _structure(region[0], region[1], region[2], grids, body)
+        _mark_tables(elements, tables)
     picture_tokens = []
     for n, box in enumerate(info.pictures, start=1):
         on_it = {e: [w for w in r.words if inside(w.center, box, 2.0)] for e, r in readings.items()
@@ -300,8 +404,16 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
             picture_tokens.append(ordered)
         else:
             picture_tokens.append([])
-    stats.elements = sorted(elements + _figures(info, elements, picture_tokens), key=lambda e: e.top)
+    stats.elements = sorted(elements + _figures(info, elements, picture_tokens, readings), key=lambda e: e.top)
     return stats
+
+
+def _mark_tables(elements: list[Element], tables: list[tuple[TableGrid, int | None]]) -> None:
+    """Give each table element its review entry, when its finders disagreed."""
+    marks = {t.box: f for t, f in tables}
+    for element in elements:
+        if element.kind == "table" and element.box in marks:
+            element.flag = marks[element.box]
 
 
 def body_size(results: dict[str, EngineResult], ocr: bool = False) -> float:

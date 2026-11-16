@@ -51,6 +51,7 @@ class PageReading:
     height: float
     words: list[Word] = field(default_factory=list)
     tables: list[TableGrid] = field(default_factory=list)
+    pictures: list[dict] = field(default_factory=list)   # describe engines: {"box": Box, "text": "a sentence"}
     note: str = ""                 # what went wrong on this page only, if anything
 
 
@@ -76,8 +77,31 @@ class EngineResult:
             words = [Word(**{**w, "box": tuple(w["box"]) if w.get("box") else None}) for w in p.get("words", [])]
             tables = [TableGrid(tuple(t["box"]), [[tuple(c) if c else None for c in row] for row in t["rows"]],
                                 t.get("texts", [])) for t in p.get("tables", [])]
-            pages.append(PageReading(p["page"], p["width"], p["height"], words, tables, p.get("note", "")))
+            pictures = [{"box": tuple(d["box"]), "text": d.get("text", "")} for d in p.get("pictures", [])]
+            pages.append(PageReading(p["page"], p["width"], p["height"], words, tables, pictures, p.get("note", "")))
         return cls(data["engine"], data.get("version", ""), pages, data.get("seconds", 0.0), data.get("problem", ""))
+
+
+def words_from_line(text: str, box: Box, size: float | None = None, bold: bool = False,
+                    conf: float | None = None) -> list[Word]:
+    """The words of a line an engine gave with one box (LiteParse's text runs, EasyOCR's and RapidOCR's lines), each
+    given its share of the box by its number of characters (a space counting as one). Close enough to put each word
+    in the right line and table cell; the words themselves are what's compared.
+
+    >>> [(w.text, w.box) for w in words_from_line("MH-3 rim", (0, 0, 80, 10))]
+    [('MH-3', (0, 0, 40.0, 10)), ('rim', (50.0, 0, 80.0, 10))]
+    """
+    parts = text.split()
+    if not parts:
+        return []
+    width = box[2] - box[0]
+    per_char = width / max(len(" ".join(parts)), 1)
+    words, x = [], box[0]
+    for part in parts:
+        right = x + per_char * len(part)
+        words.append(Word(part, (round(x, 2), box[1], round(right, 2), box[3]), conf=conf, size=size, bold=bold))
+        x = right + per_char
+    return words
 
 
 def inside(point: tuple[float, float] | None, box: Box, margin: float = 0.0) -> bool:

@@ -1,0 +1,30 @@
+# The light engines (phase 1), in the plug-in's own Python (.venv). Each fits a 7 GB laptop.
+# Text layer
+pdfplumber>=0.11,<0.12
+pypdfium2>=4.30,<6
+pypdf>=5,<7
+pymupdf>=1.24,<2
+# OCR
+ocrmypdf>=16,<18
+onnxtr[cpu]>=0.6,<1
+rapidocr>=3,<4
+onnxruntime>=1.18,<2
+# Windows' own OCR, through WinRT
+winrt-runtime>=2.3,<4
+winrt-Windows.Foundation>=2.3,<4
+winrt-Windows.Foundation.Collections>=2.3,<4
+winrt-Windows.Globalization>=2.3,<4
+winrt-Windows.Graphics.Imaging>=2.3,<4
+winrt-Windows.Media.Ocr>=2.3,<4
+winrt-Windows.Storage>=2.3,<4
+winrt-Windows.Storage.Streams>=2.3,<4
+# Layout and tables
+opendataloader-pdf>=1,<3
+camelot-py>=1,<2
+tabula-py>=2.9,<3
+img2table>=1.4,<2
+opencv-python-headless>=4.9,<5
+# Book scans
+deskew>=1.5,<2
+page-dewarp>=0.2,<1
+pillow>=10

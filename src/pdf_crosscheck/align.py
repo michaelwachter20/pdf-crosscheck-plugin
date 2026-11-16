@@ -28,6 +28,7 @@ agreeing. It can only join a winner that way, never make one.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from difflib import SequenceMatcher
 
 from . import tokens
@@ -62,6 +63,8 @@ class Segment:
     families: int                          # families that voted
     important: bool
     flagged: bool
+    speaker: str = ""                      # the engine whose spelling was chosen
+    span: tuple[int, int] = (0, 0)         # where the chosen words are in that engine's reading
 
 
 def abstaining(voters: list[Voter]) -> set[str]:
@@ -139,9 +142,18 @@ def _same_words_nearby(voter: Voter, j1: int, j2: int, wanted: list[str]) -> boo
     return bool(wanted)
 
 
+_GLUE = re.compile(r"(?<=[A-Za-z0-9])[.,](?=[a-z])|(?<=\d)-(?=[a-z])")
+
+
 def _key(words: list[str]) -> str:
-    """A reading as voted on: its normalized words with the spaces between them left out."""
-    return "".join(words)
+    """A reading as voted on: its normalized words with the spaces between them left out, and the specks OCR reads
+    where a space was: a full stop or comma glued to a lowercase word ("shall.be", "4.for"), or a hyphen between a
+    digit and one ("4-for"). Numbers and names keep theirs ("101.25", "MH-3", "C-101" must match exactly).
+
+    >>> _key(["shall.be"]) == _key(["shall", "be"]), _key(["101.25"]) == _key(["10125"]), _key(["MH-3"])
+    (True, False, 'MH-3')
+    """
+    return _GLUE.sub("", "".join(words))
 
 
 def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -> Segment:
@@ -175,10 +187,16 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
         score, winner = tally()
     total = sum(score.values()) or 1.0
     agreement = round(score[winner] / total, 3)
-    speaker = max((e for e, k in keys.items() if k == winner and e not in moved),
-                  key=lambda e: (voters[e].weight, e == pivot))
+    # The spelling chosen is a clean one (no full stop glued where a space was: "4 for", not "4.for"), then the one
+    # most of the winning readers share word for word (so "CO 4 for the" wins over one reader's "CO4for the"), then
+    # the best-weighted, then the pivot's.
+    backers = [e for e, k in keys.items() if k == winner and e not in moved]
+    spellings = [tuple(spans[e][1]) for e in backers]
+    speaker = max(backers, key=lambda e: (not _GLUE.search(" ".join(spans[e][1])),
+                                          spellings.count(tuple(spans[e][1])), voters[e].weight, e == pivot))
     readings = {e: " ".join(spans[e][0]) for e in voters}
     is_important = any(tokens.important(w) for e in best_of_family.values() for w in spans[e][1])
     families = len(best_of_family)
     flagged = families > 1 and agreement < (AGREE_IMPORTANT if is_important else AGREE)
-    return Segment(a, b, list(spans[speaker][0]), agreement, readings, families, is_important, flagged)
+    return Segment(a, b, list(spans[speaker][0]), agreement, readings, families, is_important, flagged, speaker,
+                   (spans[speaker][2], spans[speaker][3]))

@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.2.0 (unreleased)
+
+Phase 1: the light engines, and sized to the computer.
+
+- **15 more engines**, 21 in all in 16 families: pypdf, PyMuPDF (with tables), Poppler pdftotext, LiteParse, pdf2md,
+  OpenDataLoader PDF; OCRmyPDF, Windows OCR, docTR (OnnxTR), RapidOCR, EasyOCR; Camelot, Tabula, img2table; Florence-2
+  for picture descriptions. Two Pythons of the plug-in's own (.venv, .venv-torch for PyTorch) and a tools folder
+  (Poppler, Java, the Node engines); each engine is asked whether it's ready in its own Python.
+- **Sized to the computer** (plan.py): which engines fit, light ones side by side as memory and cores allow, heavy
+  ones alone with every core, single-threaded OCR split across cores on long PDFs; a time estimate before reading
+  (`--plan` stops there). Memory caps with room to grow; EasyOCR sizes its page to its cap.
+- **Tables compared**: the finders' grids that cover the same place are one table; a disagreement on rows and columns
+  (or a finder seeing none) is marked. Scanned tables come out as tables (img2table's grid, the OCR vote's words).
+- **Scans straightened** before OCR, drawn once in the plug-in's own Python so every engine reads the same page.
+- Voting: spacing and specks glued between words ("shall.be", "4.for") don't count as disagreement, and the clean,
+  most shared spelling is the one written; each chosen word goes where its own reader saw it, when that's near.
+- The scanned test page now comes out word for word, its table cell by cell.
+
 ## v0.1.0 (unreleased)
 
 The cross-check itself, with the engines already on the reference PC (nothing to download).

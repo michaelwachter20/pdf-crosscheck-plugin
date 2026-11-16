@@ -1,13 +1,13 @@
 {
   "name": "pdf-crosscheck-plugin",
   "title": "PDF Crosscheck",
-  "version": "0.1.0",
-  "description": "Reads a PDF with every PDF reader and OCR engine on this computer, one at a time, cross-checks them word by word, and writes it as Markdown with a review of every disagreement.",
+  "version": "0.2.0",
+  "description": "Reads a PDF with every PDF reader and OCR engine that fits this computer, as many at once as it can take, cross-checks them word by word, and writes it as Markdown with a review of every disagreement.",
   "analyzer": ">=0.3.5",
   "python": ".venv/Scripts/python.exe",
   "pages": [
     {"key": "pdf-crosscheck-read", "title": "Read a PDF thoroughly",
-     "what": "Reads one PDF with every engine, compares them word by word, and writes a Markdown copy (headings, tables, pictures) and a review of every place they disagreed. The PDF is only read; the files go into the folder you choose, never next to it.",
+     "what": "Reads one PDF with every engine that fits this computer, as many at once as it can take (it says how long first), compares them word by word, and writes a Markdown copy (headings, tables, pictures) and a review of every place they disagreed. The PDF is only read; the files go into the folder you choose, never next to it.",
      "module": "pdf_crosscheck", "command": "read", "job": "none", "long": true, "stop": "kill", "button": "Read it",
      "fields": [
        {"name": "pdf", "label": "The PDF", "kind": "file", "required": true},
@@ -18,7 +18,8 @@
        {"option": "--engines", "label": "Only these engines", "kind": "text", "more": true,
         "help": "Separated by commas, as PDF engines on this computer names them. Empty: all."},
        {"option": "--no-marks", "label": "Leave the [?n] marks out of the Markdown", "kind": "tick", "more": true},
-       {"option": "--again", "label": "Read again, not from what was kept", "kind": "tick", "more": true}
+       {"option": "--again", "label": "Read again, not from what was kept", "kind": "tick", "more": true},
+       {"option": "--plan", "label": "Only say which engines would run and how long it would take", "kind": "tick", "more": true}
      ]},
     {"key": "pdf-crosscheck-engines", "title": "PDF engines on this computer",
      "what": "Which PDF readers and OCR engines are installed and ready, which family each votes for, and this computer's memory.",
