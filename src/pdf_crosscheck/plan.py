@@ -33,6 +33,7 @@ from .pdfinfo import PageInfo
 MARGIN_GB = 0.75
 REFERENCE_CORES = 12        # the reference laptop's logical cores, for scaling threaded engines' speed
 THREADED = {"onnxtr", "rapidocr", "easyocr", "florence", "img2table", "ocrmypdf"}
+SLOW_SECONDS = 60           # slower than this a page here, an engine isn't ticked by "Check this computer"
 
 
 @dataclass
@@ -64,6 +65,28 @@ def fits(engine: Engine, here: machine.Machine) -> bool:
     """Whether this computer has the memory for the engine at all (with room for everything else): one that doesn't
     is never used here, however much is free (granite-docling on a 4 GB laptop)."""
     return not (here.total_gb and engine.min_free_gb > here.total_gb - MARGIN_GB - 1.0)
+
+
+def per_page_here(engine: Engine, here: machine.Machine) -> float:
+    """Its seconds a page on this computer: the reference laptop's, faster with more cores for the engines that use
+    every core (a split engine's processes share the pages instead, in make)."""
+    if (engine.name in THREADED or engine.heavy) and here.cores > REFERENCE_CORES:
+        return engine.seconds_per_page * REFERENCE_CORES / here.cores
+    return engine.seconds_per_page
+
+
+def why_not_here(engine: Engine, here: machine.Machine) -> str:
+    """Why "Check this computer" leaves an installed engine unticked here, in a few words; "" when it ticks it. Too
+    big for the computer, not enough memory free now for an AI model (it runs alone, with what's free), or so slow
+    here that a long PDF would take hours (granite-docling: about 5 minutes a page on the reference laptop)."""
+    if not fits(engine, here):
+        return f"needs {engine.min_free_gb} GB of memory, this computer has {here.total_gb} GB"
+    if engine.heavy and here.free_gb and engine.min_free_gb > here.free_gb + 0.5:
+        return f"needs {engine.min_free_gb} GB free, {here.free_gb} GB is free now"
+    seconds = per_page_here(engine, here)
+    if seconds > SLOW_SECONDS:
+        return f"about {round(seconds / 60)} minutes a page here"
+    return ""
 
 
 def pages_for(engine: Engine, infos: list[PageInfo], fast: bool) -> list[int]:
@@ -117,7 +140,7 @@ def make(names: list[str], infos: list[PageInfo], fast: bool = False, here: mach
             work /= step.processes
         elif name in THREADED or engine.heavy:
             step.threads = cores
-            work *= REFERENCE_CORES / max(cores, 1) if cores > REFERENCE_CORES else 1.0
+            work = per_page_here(engine, here) * len(pages)
         step.seconds = round(work + 3, 1)      # + starting the process and its Python
         plan.steps.append(step)
     heavy = [s for s in plan.steps if s.engine.heavy]

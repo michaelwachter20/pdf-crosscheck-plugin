@@ -18,8 +18,8 @@
        {"option": "--pages", "label": "Only these pages", "kind": "text", "more": true, "help": "For example 1-3,7. Empty: all."},
        {"option": "--fast", "label": "Don't OCR pages that have clean text", "kind": "tick", "more": true},
        {"option": "--engines", "label": "Engines to use", "kind": "ticks", "choices_from": "engines --names",
-        "more": true,
-        "help": "The engines installed that fit this computer. Untick one to leave it out of this reading."},
+        "suggest_from": "engines --suggest", "suggest_button": "Check this computer", "more": true,
+        "help": "The engines installed that fit this computer. Check this computer ticks the ones it runs well now."},
        {"option": "--no-marks", "label": "Leave the [?n] marks out of the Markdown", "kind": "tick", "more": true},
        {"option": "--again", "label": "Read again, not from what was kept", "kind": "tick", "more": true},
        {"option": "--plan", "label": "Only say which engines would run and how long it would take", "kind": "tick", "more": true}

@@ -3,12 +3,14 @@
     python -m pdf_crosscheck read FILE.pdf [--out FOLDER] [--pages 1-3,7] [--engines a,b] [--fast] [--no-marks]
     python -m pdf_crosscheck pages FILE.pdf...   each page's kind, one JSON line per PDF (no OCR: quick)
     python -m pdf_crosscheck engines        which engines are on this computer, and which family each votes for
-    python -m pdf_crosscheck engines --names   the ones installed that fit this computer, as JSON (for a page's ticks)
+    python -m pdf_crosscheck engines --names     the ones installed that fit this computer, as JSON (a page's ticks)
+    python -m pdf_crosscheck engines --suggest   the ones this computer runs well now, as JSON ("Check this computer")
     python -m pdf_crosscheck machine        this computer's memory, cores and graphics card
 
 `read` writes NAME.md, NAME.review.md and NAME.json into the output folder (default Documents\\PDF Crosscheck). The
 output folder may not be the PDF's own folder or inside it: a PDF in a job folder leaves that folder untouched.
-`--fast` doesn't OCR pages that have a clean text layer (OCR still reads scans and pictures). Before reading it says
+Without `--engines` it uses every engine but granite-docling, which takes minutes a page on a CPU and is used only
+when named. `--fast` doesn't OCR pages that have a clean text layer (OCR still reads scans and pictures). Before reading it says
 the plan (plan.py): which engines, how many at once on this computer, about how long; `--plan` stops there.
 
 `pages` is for a program choosing what to read (Project Analyzer, among a job's thousands of PDFs): for each file one
@@ -24,7 +26,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, compose, machine, markdown, pdfinfo, plan, runner
-from .engines import ENGINES, check_all
+from .engines import DEFAULT, ENGINES, check_all
 from .model import EngineResult
 
 
@@ -54,7 +56,7 @@ def cmd_read(args) -> int:
         print(f"The output folder {out} is the PDF's own folder or inside it. Choose another folder: nothing is ever "
               "written next to the PDF (it may be in a job folder).")
         return 1
-    wanted = [e.strip() for e in args.engines.split(",")] if args.engines else list(ENGINES)
+    wanted = [e.strip() for e in args.engines.split(",")] if args.engines else list(DEFAULT)
     unknown = [e for e in wanted if e not in ENGINES]
     if unknown:
         print(f"Unknown engine {', '.join(unknown)}. `engines` lists them.")
@@ -145,11 +147,21 @@ def cmd_engines(args) -> int:
 
     here = machine.this_machine()
     checked = check_all()
+    listed = [name for name, e in ENGINES.items() if checked[name][0] and plan.fits(e, here)]
     if args.names:
         # The "Engines to use" tick boxes of Project Analyzer's page: every engine installed that this computer has
-        # the memory for (one waiting for memory to be free is listed: it runs when there is).
-        print(json.dumps([[name, _tick_label(name)] for name, e in ENGINES.items()
-                          if checked[name][0] and plan.fits(e, here)]))
+        # the memory for (one waiting for memory to be free is listed: it runs when there is), ticked as `read`
+        # uses them when none are named; the AI models marked.
+        print(json.dumps({"choices": [{"value": name, "label": _tick_label(name), "on": ENGINES[name].on_by_default}
+                                      for name in listed], "note": HEAVY_NOTE}))
+        return 0
+    if args.suggest:
+        # "Check this computer": the ones it runs well now, and why the others are left out.
+        left = {name: plan.why_not_here(ENGINES[name], here) for name in listed}
+        tick = [name for name in listed if not left[name]]
+        out = "; ".join(f"{SHORT.get(n, ENGINES[n].title)} ({why})" for n, why in left.items() if why)
+        print(json.dumps({"tick": tick, "note": f"{here.describe()}: {len(tick)} of {len(listed)} ticked."
+                          + (f" Left out: {out}." if out else "")}))
         return 0
     rows = []
     for engine in ENGINES.values():
@@ -196,16 +208,21 @@ def cmd_engines(args) -> int:
     return 0
 
 
+HEAVY_NOTE = ("* An AI model: it needs a lot of memory and every core, runs on its own, and slows the rest of the "
+              "computer while it reads.")
+
+
 def _tick_label(name: str) -> str:
-    """An engine as its tick box names it: its short name and what kind of reading it gives, said once.
+    """An engine as its tick box names it: its short name and what kind of reading it gives, said once, and * for
+    an AI model that needs a lot of the computer (HEAVY_NOTE).
 
     >>> _tick_label("tesseract"), _tick_label("windows-ocr"), _tick_label("docling")
-    ('Tesseract (OCR)', 'Windows OCR', 'Docling (layout)')
+    ('Tesseract (OCR)', 'Windows OCR', 'Docling (layout) *')
     """
     engine = ENGINES[name]
     short = SHORT.get(name, engine.title)
     kind = "layout" if name == "docling" else KIND_WORDS.get(engine.kind, engine.kind)
-    return short if kind.lower() in short.lower() else f"{short} ({kind})"
+    return (short if kind.lower() in short.lower() else f"{short} ({kind})") + (" *" if engine.heavy else "")
 
 
 def _version(name: str, said: str) -> str:
@@ -307,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(run=cmd_read)
     p = sub.add_parser("engines", help="the engines on this computer")
     p.add_argument("--names", action="store_true", help="only the ones installed that fit this computer, as JSON")
+    p.add_argument("--suggest", action="store_true", help="only the ones this computer runs well now, as JSON")
     p.set_defaults(run=cmd_engines)
     p = sub.add_parser("pages", help="each page's kind (text, mixed, scan), one JSON line per PDF")
     p.add_argument("pdfs", nargs="+")

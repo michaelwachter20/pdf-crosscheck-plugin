@@ -64,8 +64,13 @@ photo, a PDF made by PdfCraft and one with PdfCraft's hidden OCR layer):
   for a program choosing what to read; `plugin.json` offers the plug-in as a `pdf_reader`, so Project Analyzer can
   send a job's scanned pages through it.
 - **Engines to use** on *Read a PDF thoroughly* is a tick box for each engine installed that fits this computer
-  (`engines --names` lists them), all ticked at first; untick one to leave it out. It was a box to type names in.
-  `engines` asks the engines whether they're ready four at a time, so it takes half as long.
+  (`engines --names` lists them); untick one to leave it out. It was a box to type names in. The AI models (EasyOCR,
+  Docling, granite-docling, Florence-2) are marked *, with a note that they need a lot of memory and every core.
+  **Check this computer** (`engines --suggest`) ticks the ones this computer runs well now and says why the others
+  aren't: not enough memory free for an AI model, or minutes a page.
+- **granite-docling only when it's asked for**: `read` without `--engines` leaves it out, and its box starts unticked.
+  On a CPU it reads a page in minutes.
+- `engines` asks the engines whether they're ready four at a time, so it takes half as long.
 - `bench` scores punctuation alone (a leader's dots) as no word, doesn't join a word broken at a line end with a
   page number between, and counts "=" as a word however it's spaced.
 
