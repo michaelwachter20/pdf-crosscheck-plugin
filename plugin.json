@@ -5,6 +5,7 @@
   "description": "Reads a PDF with every PDF reader and OCR engine that fits this computer, as many at once as it can take, cross-checks them word by word, and writes it as Markdown with a review of every disagreement.",
   "analyzer": ">=0.3.5",
   "python": ".venv/Scripts/python.exe",
+  "section": "PDF Crosscheck",
   "pages": [
     {"key": "pdf-crosscheck-read", "title": "Read a PDF thoroughly",
      "what": "Reads one PDF with every engine that fits this computer, as many at once as it can take (it says how long first), compares them word by word, and writes a Markdown copy (headings, tables, pictures) and a review of every place they disagreed. The PDF is only read; the files go into the folder you choose, never next to it.",
