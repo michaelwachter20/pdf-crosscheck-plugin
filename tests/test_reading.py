@@ -211,6 +211,25 @@ class ReadingTest(unittest.TestCase):
         self.assertEqual(cached[0].stat().st_mtime_ns, stamp, "read again from the cache, not by the engine")
 
 
+class TabulaTextTest(unittest.TestCase):
+    """Tabula's cells come back from Java whole, whatever is in them: a soft hyphen or a degree sign once came back
+    in the Windows code page and lost the page's tables to a UnicodeDecodeError."""
+
+    @unittest.skipUnless(ENGINES["tabula"].available()[0], "Tabula isn't installed")
+    def test_signs_outside_ascii(self):
+        from pdf_crosscheck.engines import tables
+        from pdf_crosscheck.pdfinfo import PageInfo
+
+        with tempfile.TemporaryDirectory(prefix="pdf-crosscheck-test-") as folder:
+            page = makepdf.Page()
+            page.table(72, 100, [120, 120], [["Structure", "Bend"], ["MH­3", "90°"], ["CB-21", "45°"]])
+            pdf = makepdf.write([page], Path(folder) / "bends.pdf")
+            info = PageInfo(1, makepdf.WIDTH, makepdf.HEIGHT, "text", 40, 0.0)
+            reading = tables.read_tabula(pdf, [1], Path(folder), [info])[0]
+        self.assertEqual([t.texts for t in reading.tables],
+                         [[["Structure", "Bend"], ["MH­3", "90°"], ["CB-21", "45°"]]])
+
+
 class LimitsTest(unittest.TestCase):
     def test_memory_cap_holds(self):
         grab = "x = bytearray(600 * 1024 * 1024); print('got it')"

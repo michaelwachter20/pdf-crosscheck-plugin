@@ -101,6 +101,12 @@ def available_tabula() -> tuple[bool, str]:
     return True, tabula.__version__
 
 
+# tabula-py reads tabula-java's answer as UTF-8 and asks for it with -Dfile.encoding, but since Java 18 the console
+# output follows stdout.encoding, the Windows code page (cp1252) when piped: a soft hyphen in a cell ("MH­3")
+# came back as the byte 0xAD and the whole page's tables were lost to a UnicodeDecodeError.
+TABULA_JAVA = ["-Dstdout.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8"]
+
+
 def read_tabula(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
     import tabula
 
@@ -108,7 +114,8 @@ def read_tabula(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRead
     sizes, kinds = _sizes(infos), _kinds(infos)
     found = {n: PageReading(n, *sizes[n]) for n in pages}
     for number in [n for n in pages if kinds.get(n) != "scan"]:
-        for table in tabula.read_pdf(str(pdf), pages=number, lattice=True, output_format="json", silent=True) or []:
+        for table in tabula.read_pdf(str(pdf), pages=number, lattice=True, output_format="json", silent=True,
+                                     java_options=list(TABULA_JAVA)) or []:
             rows, texts = [], []
             for row in table.get("data", []):
                 cells = [c for c in row if c.get("width", 0) > 0 and c.get("height", 0) > 0]

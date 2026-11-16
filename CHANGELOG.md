@@ -71,6 +71,8 @@ photo, a PDF made by PdfCraft and one with PdfCraft's hidden OCR layer):
 - **granite-docling only when it's asked for**: `read` without `--engines` leaves it out, and its box starts unticked.
   On a CPU it reads a page in minutes.
 - `engines` asks the engines whether they're ready four at a time, so it takes half as long.
+- **Tabula with a sign outside plain ASCII in a table** (a soft hyphen, a degree sign) lost that page's tables: Java
+  wrote its answer in the Windows code page, not UTF-8. It's now asked for UTF-8 (`-Dstdout.encoding`).
 - `bench` scores punctuation alone (a leader's dots) as no word, doesn't join a word broken at a line end with a
   page number between, and counts "=" as a word however it's spaced.
 
