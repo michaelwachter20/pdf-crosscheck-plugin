@@ -424,6 +424,59 @@ def join_hyphen(tokens: list[Token], following: list[Token]) -> None:
     tokens.extend(following)
 
 
+def element_tokens(element: "Element"):
+    """Every token of an element: its words, its caption's, its table cells'."""
+    yield from element.tokens
+    yield from element.caption
+    for row in element.rows:
+        for cell in row:
+            yield from cell
+
+
+_PERCENT_ON_A_WORD = re.compile(r"^[A-Za-z]{2,}%[.,;:]?$")
+_LABEL = re.compile(r"^\((\d+(?:\.\d+)*\.\d)([A-Z])\)[.,;:]?$")          # (5.5A)
+_LABEL_MISREAD = re.compile(r"^\((\d+(?:\.\d+)*\.\d)([01258])\)[.,;:]?$")  # (5.51): I, D/O, B, S, Z as digits
+_AS_LETTER = {"1": "I", "0": "D or O", "2": "Z", "5": "S", "8": "B"}
+
+
+def mark_misreads(pages: list["PageDoc"], flags: list[Flag], least: int = 3) -> None:
+    """Mark words no page prints, however many readers agree on them (every OCR engine misreads some shapes alike).
+    Marked as important with a review entry, never changed:
+    - a percent sign on letters ("wall%"): a stacked fraction read as "%" ("set the wall 3/8 in. back");
+    - an equation label that is most likely a letter read as a digit: in a document that numbers its equations with
+      a letter ("(5.5A)", "(5.5B)", "(5.5C)": at least `least` of them with the same start), a "(5.51)" or "(5.50)"
+      is "(5.5I)" or "(5.5D)".
+
+    >>> words = "(5.5A) (5.5B) (5.5C) (5.51) the wall% in.".split()
+    >>> page = PageDoc(1, "scan", [Element("paragraph", 0, [Token(w) for w in words])], {})
+    >>> found = []; mark_misreads([page], found); [t.text for t in page.elements[0].tokens if t.flag]
+    ['(5.51)', 'wall%']
+    """
+    starts: dict[str, int] = {}
+    for page in pages:
+        for element in page.elements:
+            for token in element_tokens(element):
+                label = _LABEL.match(token.text)
+                if label:
+                    starts[label.group(1)] = starts.get(label.group(1), 0) + 1
+    for page in pages:
+        for element in page.elements:
+            for token in element_tokens(element):
+                if token.flag:
+                    continue
+                odd = _LABEL_MISREAD.match(token.text)
+                if odd and starts.get(odd.group(1), 0) >= least:
+                    why = f"other labels have a letter here: perhaps ({odd.group(1)}{_AS_LETTER[odd.group(2)]})"
+                elif _PERCENT_ON_A_WORD.match(token.text):
+                    why = "a % on a word: perhaps a fraction misread"
+                else:
+                    continue
+                flags.append(Flag(len(flags) + 1, page.page, element.kind, "", token.text, "", 1.0, True,
+                                  {"shape check": why}))
+                token.flag = len(flags)
+                page.flags += 1
+
+
 def rehyphenate(pages: list["PageDoc"]) -> None:
     """Give back the hyphen of a word joined at a line end when the document has that word with its hyphen
     elsewhere ("cross-" + "section" is "cross-section" in a book that writes cross-section mid-line), unless it also
@@ -435,22 +488,15 @@ def rehyphenate(pages: list["PageDoc"]) -> None:
     >>> rehyphenate([page]); [t.text for t in page.elements[0].tokens]
     ['cross-section', 'cross-section']
     """
-    def tokens_of(element: "Element"):
-        yield from element.tokens
-        yield from element.caption
-        for row in element.rows:
-            for cell in row:
-                yield from cell
-
     seen: set[str] = set()
     for page in pages:
         for element in page.elements:
-            for token in tokens_of(element):
+            for token in element_tokens(element):
                 if not token.hyphen:
                     seen.add(_bare_word(token.text))
     for page in pages:
         for element in page.elements:
-            for token in tokens_of(element):
+            for token in element_tokens(element):
                 if token.hyphen:
                     hyphenated = token.text[:token.hyphen] + "-" + token.text[token.hyphen:]
                     if _bare_word(hyphenated) in seen and _bare_word(token.text) not in seen:
@@ -849,6 +895,7 @@ def compose(results: dict[str, EngineResult], infos: list[PageInfo], title: str,
     bodies = (body_size(usable), body_size(usable, ocr=True))
     pages = [compose_page(info, usable, flags, bodies[1] if info.kind == "scan" else bodies[0]) for info in infos]
     rehyphenate(pages)
+    mark_misreads(pages, flags)
     first_height = infos[0].height if infos else 0.0
     headings = [e for p in pages[:1] for e in p.elements if e.kind == "heading" and _plain(e.tokens)
                 and e.box and e.box[1] <= 0.25 * first_height]

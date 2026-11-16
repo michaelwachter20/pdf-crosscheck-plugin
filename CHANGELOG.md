@@ -26,6 +26,11 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   is now "Rim elevation (ft) 108.40 107.95").
 - **Camelot on a page with a crop box** gave tables stretched by the sheet's size over the page's; now in place.
 - A table that fewer than half of the finders saw is left as text (one finder taking a ruled box for a table).
+- **Shapes every OCR engine misreads alike** are marked, as important, with a review entry: a percent sign on a word
+  ("wall%", a stacked fraction) and an equation label with a digit where the document's other labels have a letter
+  ("(5.51)" among "(5.5A)", "(5.5B)"...).
+- `bench` scores punctuation alone (a leader's dots) as no word, doesn't join a word broken at a line end with a
+  page number between, and counts "=" as a word however it's spaced.
 
 From the first real PDF (two book pages scanned face down, with a poor hidden OCR layer):
 
