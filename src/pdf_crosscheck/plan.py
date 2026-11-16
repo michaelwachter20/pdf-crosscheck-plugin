@@ -60,6 +60,12 @@ class Plan:
         return (f"{len(self.steps)} engines, up to {self.lanes} at once on {self.computer}: {took}.")
 
 
+def fits(engine: Engine, here: machine.Machine) -> bool:
+    """Whether this computer has the memory for the engine at all (with room for everything else): one that doesn't
+    is never used here, however much is free (granite-docling on a 4 GB laptop)."""
+    return not (here.total_gb and engine.min_free_gb > here.total_gb - MARGIN_GB - 1.0)
+
+
 def pages_for(engine: Engine, infos: list[PageInfo], fast: bool) -> list[int]:
     if engine.kind == "text":
         return [i.page for i in infos]
@@ -91,7 +97,7 @@ def make(names: list[str], infos: list[PageInfo], fast: bool = False, here: mach
         if pages and kept and kept(engine, pages):
             plan.steps.append(Step(engine, pages, memory_gb=0.0, seconds=0.5))
             continue
-        if here.total_gb and engine.min_free_gb > here.total_gb - MARGIN_GB - 1.0:
+        if not fits(engine, here):
             plan.skipped.append((name, f"it needs about {engine.min_free_gb} GB of memory and this computer has "
                                        f"{here.total_gb} GB in all"))
             continue

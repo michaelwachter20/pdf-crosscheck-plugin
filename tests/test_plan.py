@@ -1,10 +1,15 @@
 """Sizing a reading to the computer (plan.py), on made-up computers: what's left out, what's split, the estimate."""
 
+import contextlib
 import doctest
+import io
+import json
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import setup_path  # noqa: F401 - the package in src/, without installing
-from pdf_crosscheck import engines, plan
+from pdf_crosscheck import cli, engines, machine, plan
 from pdf_crosscheck.engines import more_text
 from pdf_crosscheck.machine import Machine
 from pdf_crosscheck.pdfinfo import PageInfo
@@ -12,6 +17,7 @@ from pdf_crosscheck.pdfinfo import PageInfo
 
 def load_tests(loader, tests, ignore):
     tests.addTests(doctest.DocTestSuite(more_text))
+    tests.addTests(doctest.DocTestSuite(cli))
     return tests
 
 
@@ -75,6 +81,37 @@ class PlanTest(unittest.TestCase):
         heavy = sum(s.seconds for s in made.steps if s.engine.heavy)
         self.assertGreaterEqual(made.seconds, heavy)
         self.assertIn("minute", made.describe())
+
+
+
+class EngineTicksTest(unittest.TestCase):
+    """The list behind Project Analyzer's "Engines to use" tick boxes (`engines --names`)."""
+
+    def names(self, here: Machine, missing=()) -> list[list[str]]:
+        saved = dict(engines._checked)
+        engines._checked.update({name: (name not in missing, "test") for name in engines.ENGINES})
+        out = io.StringIO()
+        try:
+            with mock.patch.object(machine, "this_machine", return_value=here), contextlib.redirect_stdout(out):
+                self.assertEqual(cli.main(["engines", "--names"]), 0)
+        finally:
+            engines._checked.clear()
+            engines._checked.update(saved)
+        return json.loads(out.getvalue().strip().splitlines()[-1])
+
+    def test_only_installed_engines_that_fit_this_computer(self):
+        listed = dict(self.names(Machine(4.0, 2.0, 4, ""), missing=("pdfcraft", "pdfcraft-ocr")))
+        self.assertEqual(listed["tesseract"], "Tesseract (OCR)")
+        self.assertNotIn("pdfcraft", listed, "one not installed isn't offered")
+        self.assertNotIn("granite-docling", listed, "nor one this computer hasn't the memory for at all")
+        self.assertIn("florence", listed, "one waiting for memory to be free is offered: it runs when there is")
+        self.assertEqual(list(listed), [n for n in engines.ENGINES if n in listed], "in the registry's order")
+
+    def test_the_page_asks_for_it(self):
+        manifest = json.loads((Path(__file__).parents[1] / "plugin.json").read_text(encoding="utf-8"))
+        read = next(p for p in manifest["pages"] if p["command"] == "read")
+        field = next(f for f in read["fields"] if f.get("option") == "--engines")
+        self.assertEqual((field["kind"], field["choices_from"]), ("ticks", "engines --names"))
 
 
 if __name__ == "__main__":

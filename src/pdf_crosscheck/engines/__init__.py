@@ -85,6 +85,17 @@ class Engine:
 _checked: dict[str, tuple[bool, str]] = {}
 
 
+def check_all(at_once: int = 4) -> dict[str, tuple[bool, str]]:
+    """Every engine's (ready, version or why not), asked a few at a time: most are asked in a Python of their own,
+    which takes seconds each (PyTorch's), so one after another took a quarter of a minute. Four at most, so the
+    PyTorch ones never load side by side on a small computer."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=at_once) as pool:
+        answers = list(pool.map(lambda engine: engine.available(), ENGINES.values()))
+    return dict(zip(ENGINES, answers))
+
+
 def check_here(engine: Engine) -> tuple[bool, str]:
     try:
         ok, said = engine.function("available_")()

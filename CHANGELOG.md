@@ -63,6 +63,9 @@ photo, a PDF made by PdfCraft and one with PdfCraft's hidden OCR layer):
 - **`pages`**: each page's kind (text, mixed, scan, an old hidden OCR layer), one JSON line per PDF, without OCR,
   for a program choosing what to read; `plugin.json` offers the plug-in as a `pdf_reader`, so Project Analyzer can
   send a job's scanned pages through it.
+- **Engines to use** on *Read a PDF thoroughly* is a tick box for each engine installed that fits this computer
+  (`engines --names` lists them), all ticked at first; untick one to leave it out. It was a box to type names in.
+  `engines` asks the engines whether they're ready four at a time, so it takes half as long.
 - `bench` scores punctuation alone (a leader's dots) as no word, doesn't join a word broken at a line end with a
   page number between, and counts "=" as a word however it's spaced.
 

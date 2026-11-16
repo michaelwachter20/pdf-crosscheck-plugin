@@ -3,6 +3,7 @@
     python -m pdf_crosscheck read FILE.pdf [--out FOLDER] [--pages 1-3,7] [--engines a,b] [--fast] [--no-marks]
     python -m pdf_crosscheck pages FILE.pdf...   each page's kind, one JSON line per PDF (no OCR: quick)
     python -m pdf_crosscheck engines        which engines are on this computer, and which family each votes for
+    python -m pdf_crosscheck engines --names   the ones installed that fit this computer, as JSON (for a page's ticks)
     python -m pdf_crosscheck machine        this computer's memory, cores and graphics card
 
 `read` writes NAME.md, NAME.review.md and NAME.json into the output folder (default Documents\\PDF Crosscheck). The
@@ -23,7 +24,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, compose, machine, markdown, pdfinfo, plan, runner
-from .engines import ENGINES
+from .engines import ENGINES, check_all
 from .model import EngineResult
 
 
@@ -122,6 +123,8 @@ ABOUT = {
     "camelot": "ruled tables", "tabula": "tables (Java)", "img2table": "tables in scans",
     "florence": "describes each picture in a sentence",
 }
+# What each kind of engine is called after its name in the window's tick boxes.
+KIND_WORDS = {"text": "text", "ocr": "OCR", "table": "tables", "describe": "pictures"}
 # The short names the engines page shows.
 SHORT = {"pypdfium2": "PDFium", "pymupdf": "PyMuPDF", "poppler": "Poppler", "pdfcraft": "PdfCraft",
          "pdf2md": "pdf2md", "opendataloader": "OpenDataLoader", "docling": "Docling", "tesseract": "Tesseract",
@@ -136,13 +139,22 @@ RULE = "-" * 92
 def cmd_engines(args) -> int:
     """The engines page: this computer, a summary, then each kind of engine with what it does and whether it's here.
     Laid out to be read in the window's results box (monospace, about 92 characters)."""
+    import json
+
     from . import install
 
     here = machine.this_machine()
+    checked = check_all()
+    if args.names:
+        # The "Engines to use" tick boxes of Project Analyzer's page: every engine installed that this computer has
+        # the memory for (one waiting for memory to be free is listed: it runs when there is).
+        print(json.dumps([[name, _tick_label(name)] for name, e in ENGINES.items()
+                          if checked[name][0] and plan.fits(e, here)]))
+        return 0
     rows = []
     for engine in ENGINES.values():
-        ok, said = engine.available()
-        too_big = ok and here.total_gb and engine.min_free_gb > here.total_gb - 1.75
+        ok, said = checked[engine.name]
+        too_big = ok and not plan.fits(engine, here)
         short = engine.heavy and here.free_gb and engine.min_free_gb > here.free_gb + 0.5
         state = ("missing" if not ok else "too big here" if too_big else "waits for memory" if short else "ready")
         rows.append((engine, state, _version(engine.name, said) if ok else ""))
@@ -182,6 +194,18 @@ def cmd_engines(args) -> int:
     print("  Readers built on the same engine count as one vote: pdfplumber and pdfminer.six; PDFium and")
     print("  LiteParse; Tesseract and OCRmyPDF. The others each vote on their own.")
     return 0
+
+
+def _tick_label(name: str) -> str:
+    """An engine as its tick box names it: its short name and what kind of reading it gives, said once.
+
+    >>> _tick_label("tesseract"), _tick_label("windows-ocr"), _tick_label("docling")
+    ('Tesseract (OCR)', 'Windows OCR', 'Docling (layout)')
+    """
+    engine = ENGINES[name]
+    short = SHORT.get(name, engine.title)
+    kind = "layout" if name == "docling" else KIND_WORDS.get(engine.kind, engine.kind)
+    return short if kind.lower() in short.lower() else f"{short} ({kind})"
 
 
 def _version(name: str, said: str) -> str:
@@ -281,7 +305,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--again", action="store_true", help="read again, not from the cache")
     p.add_argument("--plan", action="store_true", help="only say which engines would run, how, and how long")
     p.set_defaults(run=cmd_read)
-    sub.add_parser("engines", help="the engines on this computer").set_defaults(run=cmd_engines)
+    p = sub.add_parser("engines", help="the engines on this computer")
+    p.add_argument("--names", action="store_true", help="only the ones installed that fit this computer, as JSON")
+    p.set_defaults(run=cmd_engines)
     p = sub.add_parser("pages", help="each page's kind (text, mixed, scan), one JSON line per PDF")
     p.add_argument("pdfs", nargs="+")
     p.set_defaults(run=cmd_pages)
