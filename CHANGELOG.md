@@ -18,6 +18,15 @@ Phase 1: the light engines, and sized to the computer.
   most shared spelling is the one written; each chosen word goes where its own reader saw it, when that's near.
 - The scanned test page now comes out word for word, its table cell by cell.
 
+Phase 2, begun:
+
+- **Docling** (layout, TableFormer, picture classification) votes on text pages, adds its tables to the comparison and
+  its picture kinds to the descriptions; on a scan it gives its tables only. **granite-docling** (258M) reads the page
+  picture whole, where there's 4 GB free. Their models are kept in the plug-in's `models` folder as plain files.
+- A heavy engine that can't have its memory now is left out of the plan, and said so, instead of counted in the
+  estimate and refused when its turn comes.
+- Kept readings now also depend on the fingerprint of the code that reads each engine's output, so a fix reads again.
+
 ## v0.1.0 (unreleased)
 
 The cross-check itself, with the engines already on the reference PC (nothing to download).

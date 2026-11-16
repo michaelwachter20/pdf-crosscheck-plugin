@@ -156,6 +156,14 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
     Engine("easyocr", "EasyOCR", "easyocr", "ocr", "pdf_crosscheck.engines.torch_engines", OCR_LOOSE,
            min_free_gb=1.5, seconds_per_page=15, heavy=True, python=".venv-torch",
            source=PY + " (PyTorch, CPU)", license="Apache-2.0"),
+    # --- layout models (phase 2: they come in by themselves where there's memory for them) ------------------------
+    Engine("docling", "Docling (layout, TableFormer)", "docling-parse", "text", "pdf_crosscheck.engines.docling_engines",
+           TEXT, min_free_gb=2.5, seconds_per_page=8, heavy=True, python=".venv-torch",
+           source=PY + " (PyTorch, CPU); models from Hugging Face", license="MIT"),
+    Engine("granite-docling", "granite-docling (258M document model)", "granite", "ocr",
+           "pdf_crosscheck.engines.docling_engines", OCR_LOOSE, min_free_gb=4.0, seconds_per_page=300, heavy=True,
+           python=".venv-torch", source="Docling + weights ibm-granite/granite-docling-258M (PyTorch, CPU)",
+           license="Apache-2.0"),
     # --- tables ---------------------------------------------------------------------------------------------------
     Engine("camelot", "Camelot (ruled tables)", "camelot", "table", "pdf_crosscheck.engines.tables",
            min_free_gb=0.5, seconds_per_page=1, source=PY, license="MIT"),
@@ -174,4 +182,7 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
 STRUCTURE_TEXT = ("pdfplumber", "pymupdf", "pypdfium2", "poppler", "pdfminer", "liteparse", "pdfcraft")
 STRUCTURE_OCR = ("tesseract", "ocrmypdf", "onnxtr", "rapidocr", "windows-ocr", "easyocr", "pdfcraft-ocr")
 # Table engines whose grids give a page its tables, best first (pdfplumber's and PyMuPDF's come with their words).
-STRUCTURE_TABLES = ("pdfplumber", "pymupdf", "camelot", "tabula", "img2table")
+STRUCTURE_TABLES = ("pdfplumber", "pymupdf", "docling", "camelot", "tabula", "img2table")
+# The ones of those that find tables on scans (the others read the text layer, so they look on text pages only).
+SCAN_TABLES = {"img2table", "docling"}
+TEXT_TABLES = {"pdfplumber", "pymupdf", "docling", "camelot", "tabula"}

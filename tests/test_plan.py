@@ -39,6 +39,12 @@ class PlanTest(unittest.TestCase):
         self.assertIn("florence", [name for name, _why in made.skipped], "1.2 GB free can't be had on a 2.5 GB computer")
         self.assertIn("tesseract", [s.engine.name for s in made.steps])
 
+    def test_heavy_engine_left_out_while_memory_is_short(self):
+        made = plan.make(["tesseract", "granite-docling"], pages(2), here=LAPTOP)
+        self.assertIn("granite-docling", [name for name, _why in made.skipped],
+                      "it runs alone and needs 4 GB free: with 2.5 free it isn't counted in the estimate")
+        self.assertIn("granite-docling", [s.engine.name for s in plan.make(["granite-docling"], pages(2), here=BIG).steps])
+
     def test_long_scan_split_across_cores(self):
         made = plan.make(["tesseract"], pages(200), here=BIG)
         step = made.steps[0]

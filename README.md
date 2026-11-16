@@ -49,7 +49,7 @@ same reading simply runs more at once, and engines that need more memory come in
 
 ## Engines
 
-21 engines in 16 families (a family votes once):
+23 engines in 18 families (a family votes once):
 
 | Engine | Family | Kind |
 |---|---|---|
@@ -70,13 +70,19 @@ same reading simply runs more at once, and engines that need more memory come in
 | Camelot, Tabula | | ruled tables on text pages |
 | img2table | | tables in scans |
 | Florence-2 (base) | | a sentence describing each picture (PyTorch; marked as written by a model) |
+| Docling | docling-parse | text layer, layout, TableFormer tables, picture kinds (PyTorch; needs 2.5 GB free) |
+| granite-docling (258M) | granite | reads the page picture whole (PyTorch; needs 4 GB free: the bigger PC) |
+
+Docling's models go into the plug-in's `models\docling` folder (about 0.8 GB, plus 0.5 GB for granite-docling), as
+plain files: the Hugging Face cache would need Windows symbolic links, which an ordinary account can't make.
 
 Scans are straightened before OCR (`deskew`), so every engine reads the same straight page.
 
 Still to come:
 
-- **Phase 2 (a 96 GB, CPU-only PC):** Docling, MinerU (pipeline and its 1.2B model), granite-docling, PaddleOCR-VL
-  and PP-StructureV3.
+- **Phase 2, the rest (a 96 GB, CPU-only PC):** MinerU (its pipeline and its 1.2B model), PaddleOCR-VL and
+  PP-StructureV3. Each is several GB and needs 8 to 16 GB of memory, so they'll be written and checked where they can
+  run. granite-docling is wired up, but on the 7 GB laptop it took over 5 minutes a page, so it waits for that PC.
 - **Left out:** Marker and Surya (their model license needs a paid license for larger companies), olmOCR (a 7B model,
   minutes a page without a strong graphics card), TurboOCR (needs an NVIDIA card and Linux), Novalad (no released
   code), paperless-ngx (a document server running OCRmyPDF), Umi-OCR (PaddleOCR's engine again), Pandoc (doesn't read

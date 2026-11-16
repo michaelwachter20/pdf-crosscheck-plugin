@@ -87,6 +87,12 @@ def make(names: list[str], infos: list[PageInfo], fast: bool = False, here: mach
             plan.skipped.append((name, f"it needs about {engine.min_free_gb} GB of memory and this computer has "
                                        f"{here.total_gb} GB in all"))
             continue
+        if here.free_gb and engine.heavy and engine.min_free_gb > here.free_gb + 0.5:
+            # A heavy engine runs alone, so it gets what's free now and little more: left out, and said so, instead
+            # of counted in the estimate and refused when its turn comes.
+            plan.skipped.append((name, f"it needs about {engine.min_free_gb} GB of memory free, and {here.free_gb} GB "
+                                       "is free now"))
+            continue
         pages = pages_for(engine, infos, fast)
         if not pages:
             continue

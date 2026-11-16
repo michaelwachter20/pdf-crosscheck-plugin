@@ -33,7 +33,7 @@ import statistics
 from dataclasses import dataclass, field
 
 from . import align
-from .engines import ENGINES, STRUCTURE_OCR, STRUCTURE_TABLES, STRUCTURE_TEXT
+from .engines import ENGINES, SCAN_TABLES, STRUCTURE_OCR, STRUCTURE_TABLES, STRUCTURE_TEXT, TEXT_TABLES
 from .model import Box, EngineResult, PageReading, TableGrid, Word, inside
 from .pdfinfo import PageInfo
 
@@ -313,7 +313,8 @@ def page_tables(readings: dict[str, PageReading], info: PageInfo,
     """The page's tables, each with the number of its review entry when its finders disagreed (see the module's
     description). A finder looked at this page when it ran on it and finds tables on its kind of page (img2table on
     scans, the others on text and mixed pages)."""
-    looked = [e for e in STRUCTURE_TABLES if e in readings and (e == "img2table") == (info.kind == "scan")]
+    finders = SCAN_TABLES if info.kind == "scan" else TEXT_TABLES
+    looked = [e for e in STRUCTURE_TABLES if e in readings and e in finders]
     clusters: list[list[tuple[str, TableGrid]]] = []
     for engine in looked:
         for table in readings[engine].tables:
@@ -340,13 +341,15 @@ def page_tables(readings: dict[str, PageReading], info: PageInfo,
 
 
 def _describe(readings: dict[str, PageReading], box: Box) -> str:
-    """A describe engine's sentence for the picture in `box` ("" when none wrote one)."""
-    for engine, reading in readings.items():
-        if ENGINES.get(engine) and ENGINES[engine].kind == "describe":
-            for picture in reading.pictures:
-                if overlap(tuple(picture["box"]), box) >= 0.8 and picture.get("text"):
-                    return picture["text"]
-    return ""
+    """What the engines say about the picture in `box`: a describe engine's sentence first (Florence-2), then any
+    other engine's note (Docling's kind of picture), joined; "" when none said anything."""
+    said = []
+    for engine, reading in sorted(readings.items(), key=lambda er: ENGINES.get(er[0]) is None or
+                                  ENGINES[er[0]].kind != "describe"):
+        for picture in reading.pictures:
+            if overlap(tuple(picture["box"]), box) >= 0.6 and picture.get("text") and picture["text"] not in said:
+                said.append(picture["text"])
+    return " ".join(said)
 
 
 def _figures(info: PageInfo, elements: list[Element], picture_tokens: list[list[Token]],

@@ -7,7 +7,9 @@ renders the OCR engines share, and each engine's reading. The original PDF is op
 A `split` engine (one page at a time, single-threaded: Tesseract, Windows OCR) can be given several processes: the
 pages are dealt out between them and the readings put back together in page order. plan.py decides how many.
 
-The cache key is the PDF's SHA-256, the engine and its version, and the pages: a new version of an engine reads again.
+The cache key is the PDF's SHA-256, the engine and its version, the fingerprint of the code that turns its output into
+words (its module and model.py), and the pages: a new version of an engine, or a fix to how its output is read, reads
+again.
 Only complete readings are kept; one that failed is tried again next time.
 """
 
@@ -55,10 +57,23 @@ def prepare(pdf: Path) -> tuple[Path, Path, str]:
     return work, copy, sha256(copy)
 
 
+def code_fingerprint(engine: Engine) -> str:
+    """A short hash of the code that reads this engine's output: its module, model.py and render.py."""
+    here = Path(__file__).resolve().parent
+    module = here.parent / (engine.module.replace(".", "/") + ".py")
+    digest = hashlib.sha1()
+    for path in (module, here / "model.py", here / "engines" / "render.py"):
+        try:
+            digest.update(path.read_bytes())
+        except OSError:
+            digest.update(str(path).encode())
+    return digest.hexdigest()[:8]
+
+
 def cache_file(digest: str, engine: Engine, version: str, pages: list[int]) -> Path:
     pages_hash = hashlib.sha1(",".join(map(str, pages)).encode()).hexdigest()[:10]
     safe_version = "".join(c if c.isalnum() or c in ".-" else "_" for c in version)[:40]
-    return cache_folder() / f"{digest[:24]}-{engine.name}-{safe_version}-{pages_hash}.json"
+    return cache_folder() / f"{digest[:24]}-{engine.name}-{safe_version}-{code_fingerprint(engine)}-{pages_hash}.json"
 
 
 def cached(engine: Engine, digest: str, pages: list[int]) -> EngineResult | None:
