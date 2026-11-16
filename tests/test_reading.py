@@ -125,6 +125,22 @@ class ReadingTest(unittest.TestCase):
         self.assertIn("Choose another folder", said.getvalue())
         self.assertEqual(_digest(self.source), self.before, "the PDFs' folder holds exactly what it held")
 
+    def test_pages_says_each_pages_kind(self):
+        """`pages`, for a program choosing what to read: one JSON line per PDF, an error line for one it can't open,
+        the files left as they were."""
+        said = io.StringIO()
+        missing = self.home / "no-such.pdf"
+        with contextlib.redirect_stdout(said):
+            code = cli.main(["pages", str(self.pdf), str(self.scan), str(missing)])
+        self.assertEqual(code, 0)
+        lines = [json.loads(line) for line in said.getvalue().splitlines()]
+        self.assertEqual([line["file"] for line in lines], [str(self.pdf), str(self.scan), str(missing)])
+        self.assertTrue(all(p["kind"] in ("text", "mixed") for p in lines[0]["pages"]), lines[0])
+        self.assertTrue(lines[1]["pages"] and all(p["kind"] == "scan" and not p["ocr_layer"]
+                                                  for p in lines[1]["pages"]), lines[1])
+        self.assertIn("error", lines[2])
+        self.assertEqual(_digest(self.source), self.before)
+
     def test_cache_reads_once(self):
         self.read(self.pdf, "--engines", "pdfplumber,pypdfium2")
         cached = sorted(Path(os.environ["PDF_CROSSCHECK_CACHE"]).glob("*pdfplumber*"))

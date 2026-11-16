@@ -36,6 +36,9 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   is whole again.
 - A picture whose text the readers mostly disagree on keeps the runs of words they did agree on (a sentence or
   caption printed in it); only the scraps give way to the note.
+- **`pages`**: each page's kind (text, mixed, scan, an old hidden OCR layer), one JSON line per PDF, without OCR,
+  for a program choosing what to read; `plugin.json` offers the plug-in as a `pdf_reader`, so Project Analyzer can
+  send a job's scanned pages through it.
 - `bench` scores punctuation alone (a leader's dots) as no word, doesn't join a word broken at a line end with a
   page number between, and counts "=" as a word however it's spaced.
 

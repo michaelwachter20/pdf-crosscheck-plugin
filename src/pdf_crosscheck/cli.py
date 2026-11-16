@@ -1,6 +1,7 @@
 """The commands.
 
     python -m pdf_crosscheck read FILE.pdf [--out FOLDER] [--pages 1-3,7] [--engines a,b] [--fast] [--no-marks]
+    python -m pdf_crosscheck pages FILE.pdf...   each page's kind, one JSON line per PDF (no OCR: quick)
     python -m pdf_crosscheck engines        which engines are on this computer, and which family each votes for
     python -m pdf_crosscheck machine        this computer's memory, cores and graphics card
 
@@ -8,6 +9,11 @@
 output folder may not be the PDF's own folder or inside it: a PDF in a job folder leaves that folder untouched.
 `--fast` doesn't OCR pages that have a clean text layer (OCR still reads scans and pictures). Before reading it says
 the plan (plan.py): which engines, how many at once on this computer, about how long; `--plan` stops there.
+
+`pages` is for a program choosing what to read (Project Analyzer, among a job's thousands of PDFs): for each file one
+line of JSON, `{"file": ..., "pages": [{"page": 1, "kind": "text", "ocr_layer": false}, ...]}` (kinds as in
+pdfinfo.py: text, mixed, scan; `ocr_layer`: a scan whose old OCR is saved as invisible text over it), or `{"file":
+..., "error": "why"}` for one it can't open. It only reads the files.
 """
 
 from __future__ import annotations
@@ -222,6 +228,22 @@ def cmd_bench(args) -> int:
     return 1 if worst else 0
 
 
+def cmd_pages(args) -> int:
+    """Each PDF's page kinds, one JSON line per file (see the module's description). A file that can't be read gets
+    an error line and the rest go on."""
+    import json
+
+    for name in args.pdfs:
+        line: dict = {"file": name}
+        try:
+            line["pages"] = [{"page": i.page, "kind": i.kind, "ocr_layer": i.ocr_layer}
+                             for i in pdfinfo.classify(Path(name))]
+        except Exception as error:  # noqa: BLE001 - a damaged or locked PDF is reported, never stops the list
+            line["error"] = f"{type(error).__name__}: {error}"[:300]
+        print(json.dumps(line), flush=True)
+    return 0
+
+
 def cmd_install(args) -> int:
     from . import install
 
@@ -250,6 +272,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--plan", action="store_true", help="only say which engines would run, how, and how long")
     p.set_defaults(run=cmd_read)
     sub.add_parser("engines", help="the engines on this computer").set_defaults(run=cmd_engines)
+    p = sub.add_parser("pages", help="each page's kind (text, mixed, scan), one JSON line per PDF")
+    p.add_argument("pdfs", nargs="+")
+    p.set_defaults(run=cmd_pages)
     p = sub.add_parser("bench", help="read and score every PDF in a folder that has its right answer (NAME.truth.txt)")
     p.add_argument("folder")
     p.add_argument("--out", help="where the readings go (default: Bench readings beside the default output)")

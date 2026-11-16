@@ -10,7 +10,12 @@ It is a plug-in for Project Analyzer, and works alone from the command line too.
 ```bash
 python -m pdf_crosscheck read "D:\Specs\Elm Street Drainage.pdf" --out "D:\Reading"
 python -m pdf_crosscheck engines
+python -m pdf_crosscheck pages "D:\Specs\Elm Street Drainage.pdf"
 ```
+
+`pages` says, quickly and without OCR, what kind each page is (text, mixed, scan, and whether a scan has an old OCR
+layer hidden in it), one line of JSON per PDF. Project Analyzer uses it to send only a job's scanned pages through the
+full reading (the plug-in's `pdf_reader` capability).
 
 ## What comes out
 
