@@ -39,6 +39,19 @@ class VoteTest(unittest.TestCase):
                      v("d", f"{before} Rim elevaton (ft) 108.40 107.95 Invert elevation (ft) {after}")])
         self.assertEqual(chosen(segs), f"{before} {right} {after}")
 
+    def test_the_documents_own_words_pick_the_spelling(self):
+        # Four OCR engines glued "of the"; three read it apart. The document says "of" and "the" everywhere and
+        # "ofthe" only here, so the spelling with the space is written (the vote itself is the same either way).
+        readings = ["set the invert ofthe pipe"] * 4 + ["set the invert of the pipe"] * 3
+        align.VOCABULARY.update({"of": 300, "the": 400, "ofthe": 4, "invert": 30, "pipe": 60, "set": 20})
+        try:
+            segs = vote(v("a", readings[0]), [v(str(n), r) for n, r in enumerate(readings[1:])])
+        finally:
+            align.VOCABULARY.clear()
+        self.assertEqual(chosen(segs), "set the invert of the pipe")
+        self.assertEqual(chosen(vote(v("a", readings[0]), [v(str(n), r) for n, r in enumerate(readings[1:])])),
+                         "set the invert ofthe pipe", "without a vocabulary, the most shared spelling")
+
     def test_two_families_must_agree_on_an_important_word(self):
         segs = vote(v("a", "STA 13+75 to"), [v("b", "STA 13475 to")])
         number = next(s for s in segs if s.readings["b"] == "13475")

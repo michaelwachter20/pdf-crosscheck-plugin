@@ -69,6 +69,12 @@ REVOTE_WORDS = 4         # a flagged stretch this long or longer is voted on aga
 BROAD = 3                # families agreeing that make a majority stand when every other reading has one family
 # A number with a half in it, as compared (NFKC writes "½" as "1/2"): "22" + "1/2" + "°".
 _FRACTION = re.compile(r"^(.*?\d)(1/2)([°\"'*?]?)$")
+# How often each word (normalized, bare, lowercase) occurs in all the readings of the document being voted on: set by
+# compose.compose for its document, empty otherwise. Between spellings of one reading that differ only in spacing,
+# the one whose words the document uses most is written ("of the" over "ofthe", "Continuously" over "C ontinuously").
+VOCABULARY: dict[str, int] = {}
+FAMILIAR_TIMES = 4       # ... used at least this many times as often as the majority's spelling's words
+FAMILIAR_LEAST = 10      # ... and at least this many times in all
 # What OCR makes of "½" (and of the degree sign after it), in the same place.
 FRACTION_MISREADS = re.compile(r"^(?:1/2|%|4|y2|v2|12|72)[°\"'0*?]?$", re.IGNORECASE)
 
@@ -305,6 +311,27 @@ def _bare(word: str) -> str:
     return word if any(c.isdigit() for c in word) else (word.strip(_PUNCT) or word)
 
 
+def familiar(words: list[str]) -> int:
+    """How familiar a spelling's words are in the document (VOCABULARY): the count of its least used word that has a
+    letter in it; -1 without a vocabulary or with no such word (nothing to go on). A word glued by OCR ("ofthe") or
+    split by a text layer ("C ontinuously") is rare beside the real ones. A lone letter isn't counted.
+
+    >>> VOCABULARY.update({"of": 40, "the": 12, "ofthe": 3}); r = familiar(["of", "the"]), familiar(["ofthe"])
+    >>> VOCABULARY.clear(); r
+    (12, 3)
+    """
+    if not VOCABULARY:
+        return -1
+    counts = []
+    for word in words:
+        bare = _bare(word).lower()
+        # A lone letter says nothing either way: it may be a scrap ("pave m e n t", a layer stored letter by
+        # letter), a word ("W" for west, "a") or a variable ("c a" in an equation), and it's common anywhere.
+        if len(bare) > 1 and any(c.isalpha() for c in bare):
+            counts.append(VOCABULARY.get(bare, 0))
+    return min(counts) if counts else -1
+
+
 def _key(words: list[str]) -> str:
     """A reading as voted on: its normalized words with the spaces between them left out, and the specks OCR reads
     where a space was: a full stop or comma glued to a lowercase word ("shall.be", "4.for"), or a hyphen between a
@@ -361,6 +388,13 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
     spellings = [tuple(spans[e][1]) for e in backers]
     speaker = max(backers, key=lambda e: (not _GLUE.search(" ".join(spans[e][1])),
                                           spellings.count(tuple(spans[e][1])), voters[e].weight, e == pivot))
+    # A spelling whose words the document uses far more replaces it (see VOCABULARY): only when clearly so, since a
+    # word broken at a line end is rare in both spellings ("com pass" and "compass" alike).
+    usual = max(backers, key=lambda e: familiar(spans[e][1]))
+    if (familiar(spans[speaker][1]) >= 0
+            and familiar(spans[usual][1]) >= max(FAMILIAR_LEAST, FAMILIAR_TIMES * familiar(spans[speaker][1]))
+            and not (_GLUE.search(" ".join(spans[usual][1])) and not _GLUE.search(" ".join(spans[speaker][1])))):
+        speaker = usual
     readings = {e: " ".join(spans[e][0]) for e in voters}
     # Whether a place holds an important word: on a page with a text layer, by the text layer's readings and the
     # winner (one OCR engine reading "III" as "111" doesn't make it a number); on a scan, by every reading.

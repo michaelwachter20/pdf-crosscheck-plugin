@@ -45,6 +45,7 @@ from . import align
 from .engines import ENGINES, SCAN_TABLES, STRUCTURE_OCR, STRUCTURE_TABLES, STRUCTURE_TEXT, TEXT_TABLES
 from .model import Box, EngineResult, PageReading, TableGrid, Word, inside
 from .pdfinfo import PageInfo
+from .tokens import normalize as normalize_text
 
 CAPTION = re.compile(r"^(figure|fig\.|photo|exhibit|detail|plate|image)\b", re.IGNORECASE)
 CAPTION_GAP = 30.0          # points between a picture and its caption, at most
@@ -907,6 +908,19 @@ def to_crop_frame(result: EngineResult, infos: list[PageInfo]) -> EngineResult:
     return result
 
 
+def vocabulary(results: dict[str, EngineResult]) -> dict[str, int]:
+    """How often each word (normalized, without punctuation around it, lowercase) occurs in all the engines' readings
+    of the document: align.familiar uses it to choose between spellings that differ only in spacing."""
+    counts: dict[str, int] = {}
+    for result in results.values():
+        for page in result.pages:
+            for word in page.words:
+                for piece in normalize_text(word.text).split():
+                    key = align._bare(piece).lower()
+                    counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
 def compose(results: dict[str, EngineResult], infos: list[PageInfo], title: str, source: str,
             fallback: str = "") -> Document:
     """The whole document: every page composed, and the heading sizes (largest first) for their levels.
@@ -916,7 +930,12 @@ def compose(results: dict[str, EngineResult], infos: list[PageInfo], title: str,
     usable = {e: to_crop_frame(r, infos) for e, r in results.items() if not r.problem}
     flags: list[Flag] = []
     bodies = (body_size(usable), body_size(usable, ocr=True))
-    pages = [compose_page(info, usable, flags, bodies[1] if info.kind == "scan" else bodies[0]) for info in infos]
+    align.VOCABULARY.clear()
+    align.VOCABULARY.update(vocabulary(usable))
+    try:
+        pages = [compose_page(info, usable, flags, bodies[1] if info.kind == "scan" else bodies[0]) for info in infos]
+    finally:
+        align.VOCABULARY.clear()
     rehyphenate(pages)
     mark_misreads(pages, flags)
     first_height = infos[0].height if infos else 0.0
