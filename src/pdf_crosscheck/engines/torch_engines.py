@@ -19,7 +19,7 @@ from ..model import PageReading, words_from_line
 from . import render
 
 FLORENCE = "florence-community/Florence-2-base"
-FLORENCE_TASK = "<MORE_DETAILED_CAPTION>"
+FLORENCE_TASK = "<DETAILED_CAPTION>"     # a sentence or two: the longest one rambled and guessed numbers
 
 
 def _threads() -> int:

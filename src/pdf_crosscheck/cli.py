@@ -92,17 +92,94 @@ def cmd_read(args) -> int:
     return 0
 
 
+# What each engine is good for, in a few words, for the engines page.
+ABOUT = {
+    "pdfplumber": "text, ruled tables, font sizes", "pdfminer": "text, its own layout analysis",
+    "pypdfium2": "text (Google's PDF engine)", "pypdf": "text (pure Python)", "pymupdf": "text and tables (MuPDF)",
+    "poppler": "text (the xpdf line)", "pdfcraft": "text (ArtCraft's PdfCraft)", "liteparse": "text (PDFium, Node)",
+    "pdf2md": "text (Mozilla's PDF.js, Node)", "opendataloader": "text in its own reading order (Java)",
+    "docling": "layout, tables, kinds of picture", "tesseract": "OCR (Google's Tesseract)",
+    "ocrmypdf": "OCR, straightens pages first (Tesseract)", "pdfcraft-ocr": "OCR (ArtCraft's PdfCraft)",
+    "windows-ocr": "OCR built into Windows", "onnxtr": "OCR, neural (docTR)", "rapidocr": "OCR, PaddleOCR's models",
+    "easyocr": "OCR, neural (PyTorch)", "granite-docling": "reads whole pages (a small document model)",
+    "camelot": "ruled tables", "tabula": "tables (Java)", "img2table": "tables in scans",
+    "florence": "describes each picture in a sentence",
+}
+# The short names the engines page shows.
+SHORT = {"pypdfium2": "PDFium", "pymupdf": "PyMuPDF", "poppler": "Poppler", "pdfcraft": "PdfCraft",
+         "pdf2md": "pdf2md", "opendataloader": "OpenDataLoader", "docling": "Docling", "tesseract": "Tesseract",
+         "ocrmypdf": "OCRmyPDF", "pdfcraft-ocr": "PdfCraft OCR", "onnxtr": "docTR", "rapidocr": "RapidOCR",
+         "granite-docling": "granite-docling", "camelot": "Camelot", "img2table": "img2table",
+         "florence": "Florence-2", "pdfminer": "pdfminer.six"}
+SECTIONS = (("READ THE TEXT A PDF ALREADY HAS", "text"), ("READ THE PAGE AS A PICTURE (OCR)", "ocr"),
+            ("FIND TABLES", "table"), ("PICTURES AND LAYOUT", "describe"))
+RULE = "-" * 92
+
+
 def cmd_engines(args) -> int:
-    print(f"PDF Crosscheck Plugin {__version__} on {machine.this_machine().describe()}.")
-    print("Engines (readers sharing an engine vote once, as one family):")
+    """The engines page: this computer, a summary, then each kind of engine with what it does and whether it's here.
+    Laid out to be read in the window's results box (monospace, about 92 characters)."""
+    from . import install
+
+    here = machine.this_machine()
+    rows = []
     for engine in ENGINES.values():
         ok, said = engine.available()
-        state = f"ready, {said}" if ok else f"not available: {said}"
-        needs = (f"needs {engine.min_free_gb} GB free" + (", runs alone" if engine.heavy else "")
-                 + (", split across cores on long PDFs" if engine.split else ""))
-        print(f"  {engine.name:15} {engine.kind:8} family {engine.family:12} {state}")
-        print(f"  {'':15} {needs}; from: {engine.source}; license: {engine.license}")
+        too_big = ok and here.total_gb and engine.min_free_gb > here.total_gb - 1.75
+        short = engine.heavy and here.free_gb and engine.min_free_gb > here.free_gb + 0.5
+        state = ("missing" if not ok else "too big here" if too_big else "waits for memory" if short else "ready")
+        rows.append((engine, state, _version(engine.name, said) if ok else ""))
+    ready = sum(1 for _e, s, _v in rows if s == "ready")
+    print(f"PDF CROSSCHECK {__version__}")
+    print(RULE)
+    print(f"  This computer   {here.total_gb} GB of memory ({here.free_gb} GB free now), {here.cores} cores, "
+          + (here.gpu if here.gpu else "no NVIDIA graphics card"))
+    print(f"  Ready           {ready} of {len(rows)} engines")
+    waiting = [SHORT.get(e.name, e.title) for e, s, _v in rows if s in ("too big here", "waits for memory")]
+    if waiting:
+        print(f"  Left out now    {', '.join(waiting)}: not enough memory free, "
+              + ("it runs" if len(waiting) == 1 else "they run") + " when there is")
+    gone = install.missing()
+    if gone:
+        size = sum(p.size_mb for p in gone)
+        print(f"  Missing         {', '.join(p.title for p in gone)} (about {size / 1000:.1f} GB): "
+              '"Install PDF engines" adds them')
+    else:
+        print("  Missing         nothing")
+    for heading, kind in SECTIONS:
+        print()
+        print(f"  {heading}")
+        print(f"  {'':2}{'engine':18}{'version':18}what it does")
+        for engine, state, version in rows:
+            if engine.kind != kind:
+                continue
+            mark = {"ready": "+", "missing": "x"}.get(state, "~")
+            shown = version if state == "ready" else state
+            print(f"  {mark} {SHORT.get(engine.name, engine.title):17} {shown:17} {ABOUT.get(engine.name, '')}")
+    print()
+    print(RULE)
+    print("  +  ready    x  missing    ~  installed, but needs more memory free than there is now")
+    print("  Readers built on the same engine count as one vote: pdfplumber and pdfminer.six; PDFium and")
+    print("  LiteParse; Tesseract and OCRmyPDF. The others each vote on their own.")
     return 0
+
+
+def _version(name: str, said: str) -> str:
+    """An engine's version as the engines page shows it: the number alone ("v5.4.0.20240606" -> "5.4.0")."""
+    import re
+
+    if name == "windows-ocr":
+        return "built in"
+    if name == "florence":
+        return "base"
+    found = re.search(r"\d+(?:\.\d+){0,2}", said)
+    return found.group(0) if found else said[:16]
+
+
+def cmd_install(args) -> int:
+    from . import install
+
+    return install.main(args.yes, say=lambda line: print(line, flush=True))
 
 
 def cmd_machine(args) -> int:
@@ -127,6 +204,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--plan", action="store_true", help="only say which engines would run, how, and how long")
     p.set_defaults(run=cmd_read)
     sub.add_parser("engines", help="the engines on this computer").set_defaults(run=cmd_engines)
+    p = sub.add_parser("install", help="list the engine parts that are missing; --yes installs them")
+    p.add_argument("--yes", action="store_true", help="download and install them (about 4 GB when all are missing)")
+    p.set_defaults(run=cmd_install)
+    sub.add_parser("install-missing", help="install the missing parts (the window asks first)").set_defaults(
+        run=cmd_install, yes=True)
     sub.add_parser("machine", help="this computer's memory and cores").set_defaults(run=cmd_machine)
     args = parser.parse_args(argv)
     return args.run(args)

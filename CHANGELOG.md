@@ -2,6 +2,16 @@
 
 ## v0.2.0 (unreleased)
 
+From the first real PDF (two book pages scanned face down, with a poor hidden OCR layer):
+
+- A scan with a hidden OCR layer is read as a scan; the old layer gets one vote. Pages are cut into blocks (columns,
+  two book pages side by side: a *spread*, marked in the Markdown); OCR engines' own lines are kept; a reader that
+  can't be lined up over a long stretch sits it out; a broad majority stands; lone readings are marked; a picture
+  whose text nobody agrees on gets one note; words split across lines are joined. On that page the result went from
+  86.7 % to 94.5 % of the right words, better than any one engine (90.5 %), and every wrong word is marked.
+- **PDF engines on this computer** reads as a report: the computer, how many engines are ready, then each kind of
+  engine with what it does. **Install PDF engines** installs whatever is missing (install.py), after asking.
+
 Phase 1: the light engines, and sized to the computer.
 
 - **15 more engines**, 21 in all in 16 families: pypdf, PyMuPDF (with tables), Poppler pdftotext, LiteParse, pdf2md,

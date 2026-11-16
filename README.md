@@ -96,7 +96,12 @@ Still to come:
 
 ## Installing
 
-Two Pythons of its own, in the plug-in's folder, so nothing touches the computer's Python:
+In Project Analyzer: *Plug-ins > Install a plug-in*, then *Set up a plug-in* (its own Python and the first packages),
+then **PDF Crosscheck > Install PDF engines**: it says what's missing and how big it is, asks, and installs it all
+into the plug-in's own folder (about 4 GB when everything is missing). **PDF engines on this computer** shows what's
+ready. From the command line, `python -m pdf_crosscheck install` lists what's missing and `install --yes` installs it.
+
+By hand: two Pythons of its own, in the plug-in's folder, so nothing touches the computer's Python:
 
 ```bash
 python -m venv .venv

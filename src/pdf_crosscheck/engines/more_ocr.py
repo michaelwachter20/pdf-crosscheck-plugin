@@ -165,9 +165,11 @@ def read_onnxtr(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRead
 # --- RapidOCR (PaddleOCR's models) -----------------------------------------------------------------------------------
 
 def available_rapidocr() -> tuple[bool, str]:
-    import rapidocr
+    import importlib.metadata
 
-    return True, getattr(rapidocr, "__version__", "installed")
+    import rapidocr  # noqa: F401
+
+    return True, importlib.metadata.version("rapidocr")
 
 
 def read_rapidocr(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
