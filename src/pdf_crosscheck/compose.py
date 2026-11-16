@@ -436,7 +436,7 @@ def element_tokens(element: "Element"):
 _PERCENT_ON_A_WORD = re.compile(r"^[A-Za-z]{2,}%[.,;:]?$")
 _LABEL = re.compile(r"^\((\d+(?:\.\d+)*\.\d)([A-Z])\)[.,;:]?$")          # (5.5A)
 _LABEL_MISREAD = re.compile(r"^\((\d+(?:\.\d+)*\.\d)([01258])\)[.,;:]?$")  # (5.51): I, D/O, B, S, Z as digits
-_AS_LETTER = {"1": "I", "0": "D or O", "2": "Z", "5": "S", "8": "B"}
+_AS_LETTER = {"1": "I", "0": "D or O", "2": "Z", "5": "S", "8": "B or S"}
 
 
 def mark_misreads(pages: list["PageDoc"], flags: list[Flag], least: int = 3) -> None:
@@ -673,6 +673,25 @@ _FIG_WORD = re.compile(r"^(fig\.?|figure|photo|exhibit|plate)$", re.IGNORECASE)
 _FIG_NUMBER = re.compile(r"^[0-9]+[a-z]?[.:]?$|^[ivx]+[.:]?$", re.IGNORECASE)
 
 
+def agreed_runs(tokens: list[Token], least: int = 3) -> list[Token]:
+    """The runs of at least `least` unmarked tokens in a row: the words the readers agreed on as text, not as scraps.
+
+    >>> got = agreed_runs([Token("x", 1), Token("Lot"), Token("2"), Token("east"), Token("ST", 2), Token("A")])
+    >>> [t.text for t in got]
+    ['Lot', '2', 'east']
+    """
+    kept: list[Token] = []
+    run: list[Token] = []
+    for token in [*tokens, Token("", 1)]:
+        if token.flag:
+            if len(run) >= least:
+                kept += run
+            run = []
+        else:
+            run.append(token)
+    return kept
+
+
 def split_caption(tokens: list[Token]) -> tuple[list[Token], list[Token]]:
     """A picture's own text and its caption, when the caption was read as part of it ("Fig. 6" printed inside the
     picture's box): the last "Fig."/"Figure" followed by a number, and the words after it.
@@ -767,7 +786,9 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
             marked = sum(1 for t in words if t.flag)
             if words and marked > len(words) / 2:
                 # The readers agree on little of this picture's text (rotated labels, a hatched drawing): one note
-                # and one review entry with what each read, instead of a mark on every scrap.
+                # and one review entry with what each read, instead of a mark on every scrap. What they did agree
+                # on in runs of words (a sentence printed in it, its caption) stays.
+                kept = agreed_runs(words)
                 del flags[before_flags:]
                 stats.flags = before_count + 1
                 said = {e: " ".join(w.text for w in in_order(ws)) for e, ws in on_it.items() if ws}
@@ -775,7 +796,9 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
                              picture_extra.items() if ws})
                 flags.append(Flag(len(flags) + 1, info.page, f"picture {n}", "", "(no agreed text)", "", 0.0, False,
                                   said))
-                ordered = [Token("(the readers didn't agree on the text in this picture)", len(flags)), *caption]
+                ordered = [*kept, Token("(the readers didn't agree on the rest of the text in this picture)"
+                                        if kept else "(the readers didn't agree on the text in this picture)",
+                                        len(flags)), *caption]
             picture_tokens.append(ordered)
         else:
             picture_tokens.append([])

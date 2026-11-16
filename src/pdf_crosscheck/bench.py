@@ -71,7 +71,7 @@ def markdown_words(md: str) -> list[str]:
     body = re.sub(r"^> \*\*Picture\*\* \([^)]*\):?", "", body, flags=re.M)
     body = re.sub(r"^> Text in it:", "", body, flags=re.M)
     body = re.sub(r"^> (Description|\d+ places? where).*$|^\*The table finders.*$"
-                  r"|\(the readers didn't agree on the text in this picture\)", "", body, flags=re.M)
+                  r"|\(the readers didn't agree on the (rest of the )?text in this picture\)", "", body, flags=re.M)
     return words_of(body)
 
 
