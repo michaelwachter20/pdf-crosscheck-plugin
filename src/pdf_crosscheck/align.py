@@ -25,6 +25,20 @@ word of the winning reading is in its reading close by (ORDER_WINDOW words eithe
 word it has here is in the pivot's reading close by, it read the same words in another order, and counts as
 agreeing. It can only join a winner that way, never make one.
 
+**Fractions.** OCR reads "½" a dozen ways: "22%°", "224°", "221/20" (the degree sign as a zero), "2212*". When at
+least one family read a fraction there ("22½°"), a reading that is the same number with one of those known misreads
+in the fraction's place (FRACTION_MISREADS, and the degree sign read as 0, ", ' or *) counts as agreeing with it.
+A misread can only join a fraction someone saw; it never makes one up.
+
+**A long disagreement is voted again inside.** A curved line near a book's spine can make one stretch of a dozen
+words where every reader differs somewhere; decided whole, the heaviest reader's version wins, junk and all. So a
+flagged stretch of REVOTE_WORDS or more is voted on again among the readings of that stretch alone, word by word, and
+kept that way when that leaves fewer words marked.
+
+**Punctuation on words.** For a word without digits, a full stop, comma or quote around it doesn't split the vote
+("expression," and "expression." are one reading; the most shared spelling is written). A number keeps its marks:
+45' and 45" are different numbers.
+
 **A reader that can't be lined up** over a long stretch (more than LOST_SPAN words that match nothing, as when it
 read two pages of a book straight across while the others read one page then the other) sits that stretch out
 instead of voting on it: otherwise its one long mismatch would join every word there into one segment, and nothing
@@ -44,7 +58,12 @@ AGREE_IMPORTANT = 0.7
 ABSTAIN_SHARE = 0.05     # a reading with fewer words than this share of the fullest reading abstains
 ORDER_WINDOW = 40        # words either side where a reader without positions may have put a word in another order
 LOST_SPAN = 8            # a mismatch longer than this many words: the reader sits that stretch out
+REVOTE_WORDS = 4         # a flagged stretch this long or longer is voted on again inside
 BROAD = 3                # families agreeing that make a majority stand when every other reading has one family
+# A number with a half in it, as compared (NFKC writes "½" as "1/2"): "22" + "1/2" + "°".
+_FRACTION = re.compile(r"^(.*?\d)(1/2)([°\"'*?]?)$")
+# What OCR makes of "½" (and of the degree sign after it), in the same place.
+FRACTION_MISREADS = re.compile(r"^(?:1/2|%|4|y2|v2|12|72)[°\"'0*?]?$", re.IGNORECASE)
 
 
 @dataclass
@@ -130,7 +149,7 @@ def _sits_out(lost: list[tuple[int, int]], a: int, b: int) -> bool:
     return any(i1 <= a and b <= i2 and (b > a or i1 < a < i2) for i1, i2 in lost)
 
 
-def vote(pivot: Voter, others: list[Voter]) -> list[Segment]:
+def vote(pivot: Voter, others: list[Voter], depth: int = 0) -> list[Segment]:
     """The segments of one region, in pivot order (see the module's description). `pivot` must not abstain."""
     others = [v for v in others if v.engine not in abstaining([pivot, *others])]
     region_families = len({v.family for v in [pivot, *others]})
@@ -155,9 +174,12 @@ def vote(pivot: Voter, others: list[Voter]) -> list[Segment]:
             spans[pivot.engine] = _span(pivot, a, b)
             pieces.append((a, b, spans))
     voters = {v.engine: v for v in [pivot, *others]}
-    segments = [_decide(a, b, {e: sp for e, sp in spans.items() if sp is not None},
-                        {e: v for e, v in voters.items() if spans.get(e) is not None}, pivot.engine)
-                for a, b, spans in pieces]
+    segments = []
+    for a, b, spans in pieces:
+        present = {e: sp for e, sp in spans.items() if sp is not None}
+        segment = _decide(a, b, present, {e: v for e, v in voters.items() if e in present}, pivot.engine)
+        segments += (_revote(segment, present, voters, pivot.engine) if segment.flagged and not depth
+                     else [segment])
     # Words only one family saw, where three or more read the region (the rest sat it out, unable to line up): a
     # lone reading, marked rather than taken on trust (rotated labels in a drawing, specks read as letters).
     if region_families >= BROAD:
@@ -165,6 +187,28 @@ def vote(pivot: Voter, others: list[Voter]) -> list[Segment]:
             if seg.families == 1 and seg.chosen:
                 seg.flagged = True
     return segments
+
+
+def _revote(segment: Segment, spans: dict, voters: dict[str, Voter], pivot: str) -> list[Segment]:
+    """A flagged stretch voted on again inside, word by word, among its readings (see the module's description).
+    Returns the finer segments, placed in the whole reading, or the stretch as it was when that's no better."""
+    longest = max((len(sp[1]) for sp in spans.values()), default=0)
+    if longest < REVOTE_WORDS or segment.end - segment.start < 1 or len(spans) < 3:
+        return [segment]
+    inner_pivot = Voter(pivot, voters[pivot].family, voters[pivot].weight, list(spans[pivot][0]),
+                        list(spans[pivot][1]), voters[pivot].placed)
+    inner = [Voter(e, voters[e].family, voters[e].weight, list(sp[0]), list(sp[1]), voters[e].placed)
+             for e, sp in spans.items() if e != pivot]
+    finer = vote(inner_pivot, inner, depth=1)
+    marked = lambda segs: sum(len(s.chosen) or 1 for s in segs if s.flagged)  # noqa: E731
+    if marked(finer) >= marked([segment]):
+        return [segment]
+    for seg in finer:
+        seg.start += segment.start
+        seg.end += segment.start
+        offset = spans[seg.speaker][2] if seg.speaker in spans else 0
+        seg.span = (seg.span[0] + offset, seg.span[1] + offset)
+    return finer
 
 
 def _span(voter: Voter, j1: int, j2: int) -> tuple[list[str], list[str], int, int]:
@@ -184,6 +228,46 @@ def _same_words_nearby(voter: Voter, j1: int, j2: int, wanted: list[str]) -> boo
 _GLUE = re.compile(r"(?<=[A-Za-z0-9])[.,](?=[a-z])|(?<=\d)-(?=[a-z])")
 
 
+def fraction_alike(word: str, reference: str) -> bool:
+    """True when `word` is `reference` (a number with a half in it) with the half, or the sign after it, misread.
+
+    >>> [fraction_alike(w, "221/2°") for w in ("22%°", "224°", "221/20", "2212*", '221/2"', "23%°", "22°")]
+    [True, True, True, True, True, False, False]
+    """
+    match = _FRACTION.match(reference)
+    if not match or word == reference:
+        return word == reference
+    head = match.group(1)
+    return word.startswith(head) and bool(FRACTION_MISREADS.match(word[len(head):]))
+
+
+def _fraction_backers(spans: dict, keys: dict[str, str]) -> tuple[str, list[str]] | None:
+    """The fraction reading the most weight can stand behind, and the engines whose reading is it or a misread of it:
+    (its key, [engines]); None when nobody read a fraction here."""
+    best = None
+    for reference_engine, reference_key in keys.items():
+        reference = spans[reference_engine][1]
+        if not any(_FRACTION.match(w) for w in reference):
+            continue
+        backers = [e for e in keys if len(spans[e][1]) == len(reference)
+                   and all(fraction_alike(w, r) for w, r in zip(spans[e][1], reference))]
+        if best is None or len(backers) > len(best[1]):
+            best = (reference_key, backers)
+    return best
+
+
+_PUNCT = ".,;:!?'\"\u201c\u201d\u2018\u2019`"
+
+
+def _bare(word: str) -> str:
+    """A word as voted on: without the punctuation around it when it has no digits (see the module's description).
+
+    >>> _bare("expression,"), _bare("\u201cthe"), _bare("45'"), _bare("12+50.")
+    ('expression', 'the', "45'", '12+50.')
+    """
+    return word if any(c.isdigit() for c in word) else (word.strip(_PUNCT) or word)
+
+
 def _key(words: list[str]) -> str:
     """A reading as voted on: its normalized words with the spaces between them left out, and the specks OCR reads
     where a space was: a full stop or comma glued to a lowercase word ("shall.be", "4.for"), or a hyphen between a
@@ -192,7 +276,7 @@ def _key(words: list[str]) -> str:
     >>> _key(["shall.be"]) == _key(["shall", "be"]), _key(["101.25"]) == _key(["10125"]), _key(["MH-3"])
     (True, False, 'MH-3')
     """
-    return _GLUE.sub("", "".join(words))
+    return _GLUE.sub("", "".join(_bare(w) for w in words))
 
 
 def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -> Segment:
@@ -223,6 +307,13 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
                   or _same_words_nearby(voters[pivot], a, b, spans[e][1]))]
     if moved:
         keys.update({e: winner for e in moved})
+        score, winner = tally()
+    # Misreads of a fraction someone read join that fraction.
+    fraction = _fraction_backers(spans, keys)
+    if fraction and len(fraction[1]) > 1:
+        joined = [e for e in fraction[1] if keys[e] != fraction[0]]
+        keys.update({e: fraction[0] for e in fraction[1]})
+        moved = moved + joined
         score, winner = tally()
     total = sum(score.values()) or 1.0
     agreement = round(score[winner] / total, 3)

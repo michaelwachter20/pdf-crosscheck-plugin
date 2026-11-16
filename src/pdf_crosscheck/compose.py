@@ -498,13 +498,35 @@ def _describe(readings: dict[str, PageReading], box: Box) -> str:
     return " ".join(said)
 
 
+_FIG_WORD = re.compile(r"^(fig\.?|figure|photo|exhibit|plate)$", re.IGNORECASE)
+_FIG_NUMBER = re.compile(r"^[0-9]+[a-z]?[.:]?$|^[ivx]+[.:]?$", re.IGNORECASE)
+
+
+def split_caption(tokens: list[Token]) -> tuple[list[Token], list[Token]]:
+    """A picture's own text and its caption, when the caption was read as part of it ("Fig. 6" printed inside the
+    picture's box): the last "Fig."/"Figure" followed by a number, and the words after it.
+
+    >>> rest, cap = split_caption([Token("MH-3"), Token("DETAIL"), Token("Fig."), Token("6")])
+    >>> [t.text for t in rest], [t.text for t in cap]
+    (['MH-3', 'DETAIL'], ['Fig.', '6'])
+    """
+    for i in range(len(tokens) - 2, -1, -1):
+        if _FIG_WORD.match(tokens[i].text) and _FIG_NUMBER.match(tokens[i + 1].text):
+            return tokens[:i], tokens[i:]
+    return tokens, []
+
+
 def _figures(info: PageInfo, elements: list[Element], picture_tokens: list[list[Token]],
              readings: dict[str, PageReading] | None = None) -> list[Element]:
     """A figure element per picture, taking its caption from the paragraph just below (or above) it."""
     figures = []
     for n, box in enumerate(info.pictures):
-        figure = Element("figure", box[1], tokens=picture_tokens[n] if n < len(picture_tokens) else [], box=box,
+        own, inside_caption = split_caption(picture_tokens[n] if n < len(picture_tokens) else [])
+        figure = Element("figure", box[1], tokens=own, box=box, caption=inside_caption,
                          description=_describe(readings or {}, box))
+        if inside_caption:
+            figures.append(figure)
+            continue
         for element in sorted(elements, key=lambda e: abs(e.top - box[3])):
             if element.kind != "paragraph" or not element.tokens:
                 continue
@@ -561,8 +583,9 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
         if found:
             stats.voters[f"picture {n}"] = found[3]
             ordered = [t for i in range(len(found[0])) for t in found[2][i] + found[1][i]] + found[2][-1]
-            marked = sum(1 for t in ordered if t.flag)
-            if ordered and marked > len(ordered) / 2:
+            words, caption = split_caption(ordered)
+            marked = sum(1 for t in words if t.flag)
+            if words and marked > len(words) / 2:
                 # The readers agree on little of this picture's text (rotated labels, a hatched drawing): one note
                 # and one review entry with what each read, instead of a mark on every scrap.
                 del flags[before_flags:]
@@ -572,7 +595,7 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
                              picture_extra.items() if ws})
                 flags.append(Flag(len(flags) + 1, info.page, f"picture {n}", "", "(no agreed text)", "", 0.0, False,
                                   said))
-                ordered = [Token("(the readers didn't agree on the text in this picture)", len(flags))]
+                ordered = [Token("(the readers didn't agree on the text in this picture)", len(flags)), *caption]
             picture_tokens.append(ordered)
         else:
             picture_tokens.append([])

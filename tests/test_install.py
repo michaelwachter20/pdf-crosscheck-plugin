@@ -19,7 +19,9 @@ class InstallTest(unittest.TestCase):
         said: list[str] = []
         self.assertEqual(install.main(False, say=said.append), 0)
         text = "\n".join(said)
-        self.assertTrue("Nothing was downloaded" in text or "Every PDF engine part is installed" in text, text)
+        self.assertIn("INSTALLED", text, "what's already here is listed too")
+        self.assertIn("MISSING", text)
+        self.assertNotIn("Installing", text, "without --yes nothing is installed")
 
     def test_unzip_refuses_a_file_outside_its_folder(self):
         import tempfile

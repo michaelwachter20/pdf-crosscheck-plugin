@@ -26,8 +26,10 @@
      "what": "Every PDF reader and OCR engine: what it does, whether it's ready, and what this computer has room for.",
      "module": "pdf_crosscheck", "command": "engines", "job": "none", "button": "Show"},
     {"key": "pdf-crosscheck-install", "title": "Install PDF engines",
-     "what": "Downloads and installs the engines that are missing, into this plug-in's own folder (about 4 GB when all are missing). The engines page shows what's missing first.",
-     "module": "pdf_crosscheck", "command": "install-missing", "job": "none", "long": true, "stop": "ask",
-     "button": "Install", "confirm": "Download and install the PDF engines that are missing? They come from pypi.org, download.pytorch.org, Eclipse Temurin, Poppler for Windows and npm, and go into this plug-in's own folder; Tesseract uses its own installer, which asks Windows first. It can take a while."}
+     "what": "Lists what's installed and what's missing (with sizes). Tick the box to download and install what's missing, into this plug-in's own folder (about 4 GB when everything is missing).",
+     "module": "pdf_crosscheck", "command": "install", "job": "none", "long": true, "stop": "ask", "button": "Check",
+     "fields": [{"option": "--yes", "label": "Download and install what's missing", "kind": "tick",
+                 "help": "From pypi.org, download.pytorch.org, Eclipse Temurin, Poppler for Windows and npm; Tesseract through its own installer, which asks Windows first. It can take a while."}],
+     "ai_confirm": "Download and install the PDF engines that are missing? Check first shows what they are and how big."}
   ]
 }

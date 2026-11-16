@@ -157,6 +157,9 @@ def cmd_engines(args) -> int:
             shown = version if state == "ready" else state
             print(f"  {mark} {SHORT.get(engine.name, engine.title):17} {shown:17} {ABOUT.get(engine.name, '')}")
     print()
+    print("  PARTS (\"Install PDF engines\" installs what's missing)")
+    install.listing(lambda line: print("  " + line if line else ""))
+    print()
     print(RULE)
     print("  +  ready    x  missing    ~  installed, but needs more memory free than there is now")
     print("  Readers built on the same engine count as one vote: pdfplumber and pdfminer.six; PDFium and")

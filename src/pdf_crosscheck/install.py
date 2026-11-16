@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -183,28 +184,79 @@ def missing() -> list[Part]:
     return [part for part in PARTS if not is_here(part)]
 
 
-def main(yes: bool, say=print) -> int:
-    """List what's missing; with `yes`, install it, one part at a time, saying how each went."""
-    gone = missing()
+def where(part: Part) -> str:
+    """Where an installed part is, in a few words, for the list."""
+    def short(path: Path | None) -> str:
+        if not path:
+            return ""
+        try:
+            return str(path.relative_to(ROOT))
+        except ValueError:
+            return str(path)
+
+    if part.key == "python":
+        return short(ROOT / ".venv")
+    if part.key == "torch":
+        return short(ROOT / ".venv-torch")
+    if part.key == "poppler":
+        return short(programs.find("pdftotext"))
+    if part.key == "java":
+        return short(programs.find("java"))
+    if part.key == "node":
+        return short(programs.tools_folder() / "node")
+    if part.key == "tesseract":
+        return short(programs.find("tesseract"))
+    return ""
+
+
+def _size(mb: int) -> str:
+    return f"{mb / 1000:.1f} GB" if mb >= 1000 else f"{mb} MB"
+
+
+def listing(say=print) -> list[Part]:
+    """Every part: what's installed (and where), then what's missing (its size and where it comes from). Returns the
+    missing ones."""
+    here = [(part, is_here(part)) for part in PARTS]
+    gone = [part for part, ok in here if not ok]
+    say("INSTALLED")
+    installed = [part for part, ok in here if ok]
+    if not installed:
+        say("  nothing yet")
+    for part in installed:
+        lines = textwrap.wrap(part.engines, 70) or [""]
+        say(f"  + {part.title:16} {lines[0]}")
+        for more in lines[1:]:
+            say(f"    {'':16} {more}")
+        say(f"    {'':16} in {where(part)}")
+    say("  + PdfCraft         " + ("found: comes with ArtCraft" if programs.find("pdfcraft") else
+                                  "missing: it comes with ArtCraft (Project Analyzer's What's installed)"))
+    say("")
+    say("MISSING" + (f": about {_size(sum(p.size_mb for p in gone))} in all" if gone else ""))
     if not gone:
-        say("Every PDF engine part is installed. (PdfCraft comes with ArtCraft: Project Analyzer's What's installed.)")
-        return 0
-    total = sum(p.size_mb for p in gone)
-    say(f"Missing: {len(gone)} part{'s' if len(gone) != 1 else ''}, about {total / 1000:.1f} GB in all." if total >= 1000
-        else f"Missing: {len(gone)} part{'s' if len(gone) != 1 else ''}, about {total} MB in all.")
+        say("  nothing: every part is installed")
     for part in gone:
-        size = f"{part.size_mb / 1000:.1f} GB" if part.size_mb >= 1000 else f"{part.size_mb} MB"
-        say(f"  {part.title:16} {size:>8}   {part.engines}")
-        say(f"  {'':16} {'':>8}   from {part.source}")
+        lines = textwrap.wrap(part.engines, 59) or [""]
+        say(f"  x {part.title:16} {_size(part.size_mb):>8}   {lines[0]}")
+        for more in [*lines[1:], *textwrap.wrap("from " + part.source, 59)]:
+            say(f"    {'':16} {'':>8}   {more}")
+    return gone
+
+
+def main(yes: bool, say=print) -> int:
+    """List every part, installed and missing; with `yes`, install the missing ones, one at a time, saying how each
+    went."""
+    gone = listing(say)
+    if not gone:
+        return 0
     if not yes:
-        say('\nNothing was downloaded. "Install PDF engines" (or `install --yes`) installs them.')
+        say('\nNothing was downloaded. "Install PDF engines" (or `install --yes`) to install it, tick "Download and install what\'s missing".')
         return 0
     failed = 0
     for part in gone:
         say(f"\nInstalling {part.title}...")
         try:
             install(part, say)
-            say(f"  {part.title}: installed.")
+            say(f"  {part.title}: installed, in {where(part)}.")
         except Exception as error:  # noqa: BLE001 - one part failing doesn't stop the others
             failed += 1
             say(f"  {part.title}: not installed. {error}")
