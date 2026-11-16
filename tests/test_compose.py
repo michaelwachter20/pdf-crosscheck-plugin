@@ -99,6 +99,41 @@ class TurnedTextTest(unittest.TestCase):
         self.assertEqual([t.text for t in figures[0].caption], ["Figure", "2"])
 
 
+class SameEveryTimeTest(unittest.TestCase):
+    def test_reading_doesnt_depend_on_which_engine_finished_first(self):
+        """Two readers spell a word two ways that tie on everything (the lead reader read it a third way): the same
+        spelling is written whatever order the engines finished in."""
+        info = PageInfo(1, 612, 792, "scan", 0, 0.0)
+
+        def reading(engine: str, words: str) -> EngineResult:
+            placed = [Word(w, (72 + 60 * n, 100, 120 + 60 * n, 110)) for n, w in enumerate(words.split())]
+            return EngineResult(engine, "1", [PageReading(1, 612, 792, placed)])
+
+        results = [reading("tesseract", "compaction 95% (AASHT0 T-180)."),
+                   reading("windows-ocr", "compaction 95% (AASHTO T-180)."),
+                   reading("onnxtr", "compaction 95% (AASHTOT-180).")]
+
+        def written(order) -> list[str]:
+            document = compose.compose({r.engine: r for r in order}, [info], "", "made-up.pdf")
+            return [t.text for page in document.pages for e in page.elements for t in e.tokens]
+
+        self.assertEqual(written(results), written(results[::-1]))
+
+
+class ColumnsTest(unittest.TestCase):
+    def test_specks_in_the_gutter_dont_join_columns(self):
+        """A faded copy's specks read as a dot and a quote between two columns of text: the columns are still read
+        one after the other."""
+        words = [Word(w, (x, y, x + 30, y + 10)) for y in range(0, 70, 14) for w, x in (("left", 0), ("side", 34),
+                                                                                       ("text", 68), ("more", 102))]
+        words += [Word(w, (x, y, x + 30, y + 10)) for y in range(0, 70, 14) for w, x in (("right", 150), ("col", 184),
+                                                                                        ("text", 218), ("here", 252))]
+        specks = [Word("“", (134, 20, 142, 23)), Word(".", (140, 44, 141, 45))]
+        blocks = compose.xy_blocks(words + specks)
+        self.assertEqual(len(blocks), 2, blocks)
+        self.assertLess(blocks[0][2], 150, "the left column first, by itself")
+
+
 class BenchTest(unittest.TestCase):
     def test_markdown_words_keep_title_captions_and_picture_text(self):
         md = ("# Title\n\n<!-- read by -->\n\n> 2 places where the readers disagreed are marked\n\n"

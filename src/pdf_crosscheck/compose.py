@@ -170,13 +170,25 @@ def _gaps(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return found
 
 
+def is_speck(word: Word, height: float) -> bool:
+    """True for a mark too small to be a word: no letter or digit, and under half the usual word height (a dot or a
+    quote OCR found in a copier's specks). It can't fill a gutter between columns.
+
+    >>> [is_speck(Word(t, (0, 0, w, h)), 10) for t, w, h in (("“", 8, 3), (".", 1, 1), ("|", 1, 12), ("a", 4, 4))]
+    [True, True, False, False]
+    """
+    return bool(word.box) and word.box[3] - word.box[1] < 0.5 * height and not re.search(r"[^\W_]", word.text)
+
+
 def _gutter(words: list[Word], height: float, text_only: bool = False) -> tuple[float, float] | None:
     """The widest empty vertical strip through all of `words` that is a gutter between columns: twice the usual word
     height wide, or, between two columns of text, one word height and three times the usual space between words on a
     line: a narrow gutter, not the spaces of a form or a table whose words line up. Columns of text have four lines
     or more on each side, three words a line or more on average, and each side is a fifth of the width or more (a
-    table's columns have a word or two a line). With `text_only` a wide gutter must be between columns of text too."""
-    boxes = [w.box for w in words if w.box]
+    table's columns have a word or two a line). With `text_only` a wide gutter must be between columns of text too.
+    Specks (is_speck) are left out: a stray dot in the gutter doesn't join the columns."""
+    words = [w for w in words if w.box and not is_speck(w, height)]
+    boxes = [w.box for w in words]
     gaps = _gaps([(b[0], b[2]) for b in boxes])
     if not gaps:
         return None
@@ -1086,7 +1098,11 @@ def compose(results: dict[str, EngineResult], infos: list[PageInfo], title: str,
 
     The title is the PDF's own (`title`) or, without one, the biggest heading on the first page, or `fallback` (the
     file's name). A heading that is the title becomes the title element, shown once as the document's "#"."""
-    usable = {e: to_crop_frame(r, infos) for e, r in results.items() if not r.problem}
+    # In the registry's order, not the order the engines finished in: where two spellings tie on everything else,
+    # the vote's last tie-break is the voters' order, and a reading mustn't change with which engine was quicker.
+    rank = {name: n for n, name in enumerate(ENGINES)}
+    usable = {e: to_crop_frame(results[e], infos) for e in sorted(results, key=lambda e: (rank.get(e, len(rank)), e))
+              if not results[e].problem}
     for result in usable.values():
         for page in result.pages:
             for word in page.words:

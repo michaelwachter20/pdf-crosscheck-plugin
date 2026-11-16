@@ -171,6 +171,37 @@ class ReadingTest(unittest.TestCase):
         self.assertLess(info.width, info.height, "turned, it's a portrait page again")
         self.assertEqual(pdfinfo.orientation(copy, 1), 0, "and upright")
 
+    def test_faded_scan_cleaned_before_reading(self):
+        """A faded photocopy (its ink a light grey) is made black on white before any engine sees it, and marked so
+        (OCRmyPDF, which reads the PDF itself, then sits it out); a scan whose ink is black is left as scanned."""
+        import shutil
+
+        import pypdfium2 as pdfium
+        from PIL import Image
+        from pdf_crosscheck import pdfinfo
+        from pdf_crosscheck.engines import render
+
+        home = self.home / "faded"
+        home.mkdir(exist_ok=True)
+        doc = pdfium.PdfDocument(str(self.scan))
+        try:
+            pages = [p.render(scale=200 / 72, grayscale=True).to_pil().convert("L") for p in doc]
+        finally:
+            doc.close()
+        faded = [page.point(lambda v: 255 - int((255 - v) * 0.28)) for page in pages]   # black ink -> grey 184
+        pdf = home / "faded.pdf"
+        faded[0].save(pdf, save_all=True, append_images=faded[1:], resolution=200)
+        for source, expect in ((pdf, True), (self.scan, False)):
+            work = home / f"work-{source.stem}"
+            work.mkdir()
+            copy = work / "copy.pdf"
+            shutil.copyfile(source, copy)
+            pdfinfo.save(pdfinfo.classify(copy, [1]), work / "pages.json")
+            with Image.open(render.page_image(copy, 1, work)) as picture:
+                ink = render.darkest(picture)
+            self.assertEqual(render.cleaned(work, 1), expect, source.name)
+            self.assertLess(ink, 100, f"{source.name}: its ink is dark for the engines")
+
     def test_cache_reads_once(self):
         self.read(self.pdf, "--engines", "pdfplumber,pypdfium2")
         cached = sorted(Path(os.environ["PDF_CROSSCHECK_CACHE"]).glob("*pdfplumber*"))

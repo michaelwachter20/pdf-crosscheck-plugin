@@ -40,6 +40,14 @@ From a dozen made-up PDFs with exact right answers (`tests/makebench.py`: one me
 scan, a tilted one, JPEG at quality 20 and 8, 100 dpi, a G4 fax, a faded photocopy, a page scanned sideways, a phone
 photo, a PDF made by PdfCraft and one with PdfCraft's hidden OCR layer):
 
+- **A faded scan is cleaned before it's read**: on a page whose ink is a light grey, the paper's shade is divided out
+  and the ink darkened, for every OCR engine. The made-up faded photocopy went from 58% to 78% of the right words,
+  with no wrong word left unmarked (Windows OCR alone went from 27% to 58%). Scans whose ink is black are read as
+  scanned: on blotchy JPEGs the same cleanup made the neural readers worse. OCRmyPDF, which reads the PDF rather than
+  the cleaned picture, sits a faded page out, so Tesseract's reading of the cleaned page speaks for their family.
+- **Specks between two columns** (a dot or a quote OCR found in a copier's specks) no longer join the columns.
+- **The same reading every time:** the engines vote in a fixed order, not the order they finished in. Two spellings
+  that tied on everything ("AASHTO T-180" and "AASHTOT-180") could be written either way from one run to the next.
 - **A page scanned sideways or upside down is turned upright** before anything reads it: Tesseract's orientation
   detection says how far, and the working copy's page is turned (/Rotate). It read almost nothing before.
 - **Turned text** (a note up a margin, a sideways line) is read by itself after the page's body, in its own direction.

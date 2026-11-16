@@ -6,11 +6,11 @@ import unittest
 
 from pdf_crosscheck import align, compose, model, pdfinfo, tokens
 from pdf_crosscheck.align import Voter, vote
-from pdf_crosscheck.engines import tesseract
+from pdf_crosscheck.engines import render, tesseract
 
 
 def load_tests(loader, tests, ignore):
-    for module in (align, compose, model, pdfinfo, tokens, tesseract):
+    for module in (align, compose, model, pdfinfo, tokens, tesseract, render):
         tests.addTests(doctest.DocTestSuite(module))
     return tests
 

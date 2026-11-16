@@ -2,6 +2,9 @@
 
 - **OCRmyPDF**: straightens each page, then OCRs it with Tesseract (one family with Tesseract: on a tilted scan its
   reading is often that family's better one). Its output PDF's text layer is read back with pdfplumber, for boxes.
+  It reads the PDF, not the shared pictures, so it skips a faded page (render.py cleans those): there it would be
+  Tesseract on the faded scan, while Tesseract itself reads the cleaned picture (on a made-up faded photocopy, 67% of
+  the right words against 80%), and being the family's heavier member its reading would speak for both.
 - **Windows OCR**: the OCR built into Windows 10 and 11 (Windows.Media.Ocr, through WinRT): Microsoft's own engine.
 - **docTR** (OnnxTR, its ONNX build): a detection model and a recognition model, every word with its box and
   confidence.
@@ -58,11 +61,15 @@ def read_ocrmypdf(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRe
 
     _tesseract_on_path()
     sizes = _sizes(infos)
+    faded = [n for n in pages if render.cleaned(work, n)]
+    found = [PageReading(n, *sizes[n], []) for n in faded]        # nothing read: it abstains there (align.py)
+    pages = [n for n in pages if n not in faded]
+    if not pages:
+        return found
     with tempfile.TemporaryDirectory(dir=work) as scratch:
         out = Path(scratch) / "ocr.pdf"
         ocrmypdf.ocr(str(pdf), str(out), force_ocr=True, deskew=True, output_type="pdf", pages=",".join(map(str, pages)),
                      progress_bar=False, jobs=_threads(), optimize=0, language=["eng"])
-        found = []
         with pdfplumber.open(str(out)) as doc:
             for number in pages:
                 page = doc.pages[number - 1]
@@ -74,7 +81,7 @@ def read_ocrmypdf(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRe
                     Word(w["text"], (round(w["x0"], 2), round(w["top"], 2), round(w["x1"], 2), round(w["bottom"], 2)))
                     for w in level.extract_words()]
                 found.append(PageReading(number, *sizes[number], words))
-    return found
+    return sorted(found, key=lambda r: r.page)
 
 
 # --- Windows OCR -----------------------------------------------------------------------------------------------------
