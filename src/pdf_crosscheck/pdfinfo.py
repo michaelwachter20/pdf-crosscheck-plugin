@@ -15,6 +15,10 @@ measure from the sheet are moved by it (engines.Engine.frame), and their words o
 `pictures` are the page's images large enough to matter (2 % of the page or more) that hold no text-layer characters:
 those are the regions OCR has to read on its own.
 
+**A page scanned turned** (sideways, or upside down) is turned upright before anything reads it: `orientation` asks
+Tesseract's orientation detection (OSD) how far each scanned page must turn, and `turn_pages` adds that to the page's
+/Rotate in the working copy (never in the PDF asked for). Every engine then reads the page upright, in one frame.
+
 **A scan with a hidden OCR layer** (a scanner's or someone's OCR saved as invisible text over the page picture: what
 you select and copy, often poorly read) is a scan: a picture covers most of the page and nearly all its text is
 invisible (PDFium's text render mode 3). Every text-layer reader would only read that same old OCR back, ten times,
@@ -138,6 +142,61 @@ def classify(pdf: Path, pages: list[int] | None = None) -> list[PageInfo]:
             found.append(PageInfo(number, round(cw, 2), round(ch, 2), kind, readable, round(bad, 3), pictures,
                                   bool(hidden), (round(dx, 2), round(dy, 2))))
     return found
+
+
+ORIENTATION_DPI = 200       # the picture Tesseract's orientation detection looks at
+ORIENTATION_SURE = 2.0      # its confidence needed before a page is turned (an upright page of text scores 10 or more)
+
+
+def orientation(pdf: Path, number: int) -> int:
+    """How far a scanned page must turn clockwise to stand upright: 0, 90, 180 or 270, by Tesseract's orientation
+    detection on a picture of it. 0 when Tesseract isn't installed, finds too little text to tell, or isn't sure."""
+    import re
+    import subprocess
+    import tempfile
+
+    import pypdfium2 as pdfium
+
+    from . import programs
+
+    exe = programs.find("tesseract")
+    if not exe:
+        return 0
+    with tempfile.TemporaryDirectory(prefix="pdf-crosscheck-osd-") as scratch:
+        picture = Path(scratch) / "page.png"
+        doc = pdfium.PdfDocument(str(pdf))
+        try:
+            page = doc[number - 1]
+            page.render(scale=ORIENTATION_DPI / 72, grayscale=True).to_pil().save(picture)
+            page.close()
+        finally:
+            doc.close()
+        try:
+            said = subprocess.run([str(exe), str(picture), "-", "--psm", "0"], capture_output=True, text=True,
+                                  timeout=120, creationflags=programs.NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            return 0
+    text = said.stdout + said.stderr
+    turn = re.search(r"Rotate:\s*(\d+)", text)
+    sure = re.search(r"Orientation confidence:\s*([\d.]+)", text)
+    if not turn or not sure or float(sure.group(1)) < ORIENTATION_SURE:
+        return 0
+    return int(turn.group(1)) % 360 if int(turn.group(1)) % 90 == 0 else 0
+
+
+def turn_pages(pdf: Path, turns: dict[int, int]) -> None:
+    """Turn pages of the working copy upright: {page: degrees clockwise} added to each page's /Rotate, the PDF's own
+    way of showing a page turned, so every engine (those reading pictures of it and those reading the PDF) sees it
+    upright. Only ever the working copy."""
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter(clone_from=PdfReader(str(pdf)))
+    for number, degrees in turns.items():
+        writer.pages[number - 1].rotate(degrees)
+    turned = pdf.with_name(pdf.stem + ".turned.pdf")
+    with open(turned, "wb") as out:
+        writer.write(out)
+    turned.replace(pdf)
 
 
 def save(infos: list[PageInfo], path: Path) -> None:

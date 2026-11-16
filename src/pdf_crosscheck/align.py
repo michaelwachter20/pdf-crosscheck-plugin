@@ -381,13 +381,14 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
         score, winner = tally()
     total = sum(score.values()) or 1.0
     agreement = round(score[winner] / total, 3)
-    # The spelling chosen is a clean one (no full stop glued where a space was: "4 for", not "4.for"), then the one
-    # most of the winning readers share word for word (so "CO 4 for the" wins over one reader's "CO4for the"), then
-    # the best-weighted, then the pivot's.
+    # The spelling chosen is the one most of the winning readers share word for word (so "CO 4 for the" wins over
+    # one reader's "CO4for the", and "robin.lee@example.com", which every reader but one has, over a reader's
+    # "robin lee@example com"), then a clean one (no full stop glued where a space was: "4 for", not one reader's
+    # "4.for"), then the best-weighted, then the pivot's.
     backers = [e for e, k in keys.items() if k == winner and e not in moved]
     spellings = [tuple(spans[e][1]) for e in backers]
-    speaker = max(backers, key=lambda e: (not _GLUE.search(" ".join(spans[e][1])),
-                                          spellings.count(tuple(spans[e][1])), voters[e].weight, e == pivot))
+    speaker = max(backers, key=lambda e: (spellings.count(tuple(spans[e][1])),
+                                          not _GLUE.search(" ".join(spans[e][1])), voters[e].weight, e == pivot))
     # A spelling whose words the document uses far more replaces it (see VOCABULARY): only when clearly so, since a
     # word broken at a line end is rare in both spellings ("com pass" and "compass" alike).
     usual = max(backers, key=lambda e: familiar(spans[e][1]))

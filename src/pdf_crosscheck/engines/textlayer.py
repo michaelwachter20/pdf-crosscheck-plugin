@@ -2,7 +2,8 @@
 
 Each turns its own idea of characters into words with boxes in top-left PDF points (model.py). pdfplumber also
 finds ruled tables, which give a text page its tables (compose.py); its words carry font size and boldness, which
-give headings.
+give headings, and its letters set at an angle (a note up a margin, a stamp) are made words along their own direction
+(_turned_words).
 """
 
 from __future__ import annotations
@@ -17,6 +18,61 @@ def _box(x0, top, x1, bottom) -> tuple[float, float, float, float]:
 
 
 # --- pdfplumber ------------------------------------------------------------------------------------------------------
+
+TURNED_SIN = 0.09                  # a letter turned more than about 5 degrees (the sine of its angle) is turned
+
+
+def _is_turned(char: dict) -> bool:
+    a, b = (char.get("matrix") or (1.0, 0.0))[:2]
+    return abs(b) > TURNED_SIN * max(abs(a) + abs(b), 1e-9) or a < 0
+
+
+def _turned_words(chars: list[dict]) -> list[Word]:
+    """Words of letters set at an angle (a note up a margin, a sideways title, a stamp), each with its letters in
+    reading order. pdfplumber's own words take such letters by position, top to bottom, so a note turned
+    counterclockwise came out backwards ("NOITCURTSNOC"). Here a line is the letters at one angle and one offset
+    across it (each letter's text matrix holds its angle and where it starts), its letters go along their direction,
+    and a word ends at a space or at a gap of a fifth of the letter size. A word's box is its letters' box: tall for a
+    word turned a quarter, which is how compose.py knows it."""
+    import math
+    import statistics
+
+    if not chars:
+        return []
+    # One measure for all of them: pdfplumber's "size" of a turned letter is its width, which changes letter by letter.
+    unit = statistics.median(float(c.get("size") or 0.0) for c in chars) or 10.0
+    lines: dict[tuple[int, int], list[tuple[float, float, float, dict]]] = {}
+    for char in chars:
+        a, b, _c, _d, e, f = char["matrix"]
+        angle = math.atan2(b, a)
+        along = e * math.cos(angle) + f * math.sin(angle)
+        across = -e * math.sin(angle) + f * math.cos(angle)
+        lines.setdefault((round(math.degrees(angle) / 3), round(across / (0.5 * unit))), []).append(
+            (along, float(char.get("adv") or 0.0), unit, char))
+    words: list[Word] = []
+    for letters in lines.values():
+        letters.sort(key=lambda item: item[0])
+        runs: list[list[dict]] = [[]]
+        end = None
+        for along, advance, size, char in letters:
+            if char.get("text", "").isspace():
+                runs.append([])
+                end = None
+                continue
+            if end is not None and along - end > 0.2 * size and runs[-1]:
+                runs.append([])
+            runs[-1].append(char)
+            end = along + advance
+        for run in runs:
+            if not run:
+                continue
+            words.append(Word("".join(c.get("text", "") for c in run),
+                              _box(min(c["x0"] for c in run), min(c["top"] for c in run),
+                                   max(c["x1"] for c in run), max(c["bottom"] for c in run)),
+                              size=round(statistics.median(float(c.get("size", 0)) for c in run), 2),
+                              bold=sum("bold" in str(c.get("fontname", "")).lower() for c in run) > len(run) / 2))
+    return words
+
 
 def available_pdfplumber() -> tuple[bool, str]:
     import pdfplumber
@@ -33,8 +89,11 @@ def read_pdfplumber(pdf: Path, pages: list[int], work: Path, infos) -> list[Page
             page = doc.pages[number - 1]
             # Words are grouped by spacing alone: grouping by font and size too would split a word set in small
             # capitals or with a big first letter ("C ontinuously"). Size and boldness come from its letters.
-            words = []
-            for w in page.extract_words(return_chars=True):
+            # Letters set at an angle make words of their own, along their direction (_turned_words).
+            turned = [c for c in page.chars if _is_turned(c)]
+            level = page.filter(lambda o: o.get("object_type") != "char" or not _is_turned(o)) if turned else page
+            words = _turned_words(turned)
+            for w in level.extract_words(return_chars=True):
                 chars = w.get("chars") or []
                 sizes = sorted(float(c.get("size", 0)) for c in chars) or [0.0]
                 bold = sum("bold" in str(c.get("fontname", "")).lower() for c in chars) > len(chars) / 2

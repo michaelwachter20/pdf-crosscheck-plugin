@@ -99,10 +99,14 @@ Still to come:
   that character by every text reader alike (OCR engines can't read stacked equations either, so nothing contradicts
   it).
 - Pronunciation and other phonetic symbols ("ə") are read as the nearest letter by every OCR engine.
-- On a scan, "≤" and "≥" are read as "<" and ">" by every OCR engine, unmarked (nothing contradicts them). Two other
-  shapes every engine misreads are marked: a stacked fraction read as "%" ("wall%"), and an equation label with a
-  letter read as a digit ("(5.51)" in a document of "(5.5A)", "(5.5B)"...).
-- Columns are read across the page, line by line (phase 2's layout engines bring reading order).
+- On a scan, "≤" and "≥" are read as "<" and ">", "±" as "+", by every OCR engine, unmarked (nothing contradicts
+  them); Greek letters as their Latin look-alikes, "ñ" and "ü" often as "ii". Two other shapes every engine misreads
+  are marked: a stacked fraction read as "%" ("wall%"), and an equation label with a letter read as a digit ("(5.51)"
+  in a document of "(5.5A)", "(5.5B)"...).
+- Two columns are read one after the other when an empty strip runs between them (a narrow gutter counts when it's
+  clearly wider than the spaces between words); columns whose text touches across the gutter are read across.
+- Text turned a quarter (a note up the margin) is read after the page's body; text turned clockwise comes out word by
+  word backwards, and text at another angle (a stamp at 30 degrees) is read where it falls, often backwards.
 - Heading levels on scans follow OCR's measure of the text, which varies from page to page.
 - Curved book pages (page-dewarp) aren't flattened yet; tilted ones are straightened.
 

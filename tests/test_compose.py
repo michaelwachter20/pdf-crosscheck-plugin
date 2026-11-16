@@ -78,12 +78,33 @@ class OcrCheckTest(unittest.TestCase):
         self.assertFalse(any(s.flagged for s in segs))
 
 
+class TurnedTextTest(unittest.TestCase):
+    def test_turned_words_read_apart_and_never_a_caption(self):
+        """A note up the margin of a page with a picture: its words leave the lines, read bottom to top, and the
+        paragraph they make (which has no box) is never taken for the picture's caption."""
+        from pdf_crosscheck.model import Word
+        from pdf_crosscheck.pdfinfo import PageInfo
+
+        words = [Word("Figure", (72, 300, 110, 312)), Word("2", (112, 300, 118, 312)),
+                 Word("REVIEW", (30, 200, 39, 240)), Word("FOR", (30, 242, 39, 260)), Word("DRAFT", (30, 262, 39, 295))]
+        turned = compose.turned_words(words)
+        self.assertEqual(sorted(turned), [2, 3, 4])
+        self.assertEqual([w.text for w in compose.turned_order([words[i] for i in turned])],
+                         ["DRAFT", "FOR", "REVIEW"])
+        info = PageInfo(1, 612, 792, "mixed", 100, 0.0, pictures=[(72, 100, 300, 290)])
+        aside = compose.Element("paragraph", 793, [compose.Token("DRAFT")], block=10 ** 6)
+        caption = compose.Element("paragraph", 300, [compose.Token("Figure"), compose.Token("2")],
+                                  box=(72, 300, 118, 312))
+        figures = compose._figures(info, [aside, caption], [[]], {})
+        self.assertEqual([t.text for t in figures[0].caption], ["Figure", "2"])
+
+
 class BenchTest(unittest.TestCase):
-    def test_markdown_words_keep_captions_and_picture_text(self):
+    def test_markdown_words_keep_title_captions_and_picture_text(self):
         md = ("# Title\n\n<!-- read by -->\n\n> 2 places where the readers disagreed are marked\n\n"
               "> **Picture** (2.0\" x 1.0\"): Figure 3 Manhole MH-3\n> Description (written by a model): a drawing\n"
               "> Text in it: MH-3 DETAIL\n\n*The table finders didn't agree on this table's rows and columns [?1].*\n")
-        self.assertEqual(bench.markdown_words(md), ["Figure", "3", "Manhole", "MH-3", "MH-3", "DETAIL"])
+        self.assertEqual(bench.markdown_words(md), ["Title", "Figure", "3", "Manhole", "MH-3", "MH-3", "DETAIL"])
 
     def test_score_counts_unmarked_wrong_important_words(self):
         data = {"pages": [{"elements": [{"kind": "paragraph", "tokens": [

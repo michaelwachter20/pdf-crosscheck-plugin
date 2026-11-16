@@ -62,6 +62,16 @@ def cmd_read(args) -> int:
     try:
         pages = pdfinfo.parse_pages(args.pages, pdfinfo.page_count(copy))
         infos = pdfinfo.classify(copy, pages)
+        # A page scanned sideways or upside down is turned upright in the working copy first (pdfinfo.orientation);
+        # the copy is then a different PDF, kept apart from the unturned one's readings.
+        turns = {i.page: pdfinfo.orientation(copy, i.page) for i in infos if i.kind == "scan"}
+        turns = {page: degrees for page, degrees in turns.items() if degrees}
+        if turns:
+            pdfinfo.turn_pages(copy, turns)
+            digest = runner.sha256(copy)
+            infos = pdfinfo.classify(copy, pages)
+            print("Turned upright: " + ", ".join(f"page {p} by {d} degrees" for p, d in sorted(turns.items())) + ".",
+                  flush=True)
         pdfinfo.save(infos, work / "pages.json")
         kinds = {k: sum(1 for i in infos if i.kind == k) for k in ("text", "mixed", "scan")}
         print(f"{pdf.name}: {len(pages)} page{'s' if len(pages) != 1 else ''} "

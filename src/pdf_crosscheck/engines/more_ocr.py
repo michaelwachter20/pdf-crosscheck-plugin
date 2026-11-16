@@ -18,6 +18,7 @@ import tempfile
 from pathlib import Path
 
 from .. import programs
+from .textlayer import _is_turned, _turned_words
 from ..model import PageReading, Word, words_from_line
 from . import render
 
@@ -65,8 +66,13 @@ def read_ocrmypdf(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRe
         with pdfplumber.open(str(out)) as doc:
             for number in pages:
                 page = doc.pages[number - 1]
-                words = [Word(w["text"], (round(w["x0"], 2), round(w["top"], 2), round(w["x1"], 2),
-                                          round(w["bottom"], 2))) for w in page.extract_words()]
+                # Text Tesseract found turned (a note up a margin) is set turned in the output: read along its
+                # direction, as pdfplumber's own reader does (textlayer._turned_words), not backwards.
+                turned = [c for c in page.chars if _is_turned(c)]
+                level = page.filter(lambda o: o.get("object_type") != "char" or not _is_turned(o)) if turned else page
+                words = _turned_words(turned) + [
+                    Word(w["text"], (round(w["x0"], 2), round(w["top"], 2), round(w["x1"], 2), round(w["bottom"], 2)))
+                    for w in level.extract_words()]
                 found.append(PageReading(number, *sizes[number], words))
     return found
 

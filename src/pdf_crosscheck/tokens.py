@@ -35,6 +35,21 @@ def normalize(text: str) -> str:
     return unicodedata.normalize("NFKC", text).translate(_SAME).strip()
 
 
+_LOOKALIKE = str.maketrans({"\ua78f": "\u00b7"})
+
+
+def printed(text: str) -> str:
+    """A word as the page shows it. A soft hyphen inside a word is a hyphen the page prints: a text layer can map the
+    hyphen's glyph to it ("MH\u00ad3" is "MH-3" on the page); one at the word's end is where a line broke, kept for
+    joining the halves. A character some fonts map a glyph to by mistake becomes the usual one ("\ua78f", a Latin
+    letter, for the middle dot "\u00b7").
+
+    >>> printed("MH\u00ad3"), printed("con\u00ad"), printed("TM\u00ad7 \ua78f")
+    ('MH-3', 'con\xad', 'TM-7 \xb7')
+    """
+    return re.sub("\u00ad(?=\\w)", "-", text).translate(_LOOKALIKE)
+
+
 def split(text: str) -> list[str]:
     """Words of a text, split on any space (normalized first, so a no-break space splits too).
 

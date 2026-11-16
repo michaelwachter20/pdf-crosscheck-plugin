@@ -36,6 +36,22 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   is whole again.
 - A picture whose text the readers mostly disagree on keeps the runs of words they did agree on (a sentence or
   caption printed in it); only the scraps give way to the note.
+From a dozen made-up PDFs with exact right answers (`tests/makebench.py`: one memo as a clean PDF and as a good
+scan, a tilted one, JPEG at quality 20 and 8, 100 dpi, a G4 fax, a faded photocopy, a page scanned sideways, a phone
+photo, a PDF made by PdfCraft and one with PdfCraft's hidden OCR layer):
+
+- **A page scanned sideways or upside down is turned upright** before anything reads it: Tesseract's orientation
+  detection says how far, and the working copy's page is turned (/Rotate). It read almost nothing before.
+- **Turned text** (a note up a margin, a sideways line) is read by itself after the page's body, in its own direction.
+  It joined the lines beside it (splitting a title) and pdfplumber and OCRmyPDF read its letters backwards
+  ("NOITCURTSNOC").
+- **Two columns under a heading bar** are read one after the other: a cut just under the bar is made when it leaves a
+  gutter, and a narrow gutter counts when it's three times the spaces between words.
+- **A hyphen a text layer stores as a soft hyphen** ("MH\u00ad3") is written as the hyphen the page prints, and a
+  middle dot mapped to a look-alike letter as the middle dot.
+- **The spelling most readers share is written**, before one reader's "clean" spelling: an email address kept its dots
+  ("robin.lee@example.com", not one engine's "robin lee@example com").
+- `bench` counts the document's title.
 - **`pages`**: each page's kind (text, mixed, scan, an old hidden OCR layer), one JSON line per PDF, without OCR,
   for a program choosing what to read; `plugin.json` offers the plug-in as a `pdf_reader`, so Project Analyzer can
   send a job's scanned pages through it.

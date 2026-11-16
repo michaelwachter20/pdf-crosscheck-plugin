@@ -141,6 +141,36 @@ class ReadingTest(unittest.TestCase):
         self.assertIn("error", lines[2])
         self.assertEqual(_digest(self.source), self.before)
 
+    def test_sideways_scan_turned_upright(self):
+        """A page scanned turned a quarter: Tesseract's orientation detection says how far, and the working copy's page
+        is turned so it reads upright (portrait again)."""
+        if not ENGINES["tesseract"].available()[0]:
+            self.skipTest("no Tesseract on this computer")
+        import shutil
+
+        import pypdfium2 as pdfium
+        from pdf_crosscheck import pdfinfo
+
+        side = self.home / "sideways"
+        side.mkdir(exist_ok=True)
+        doc = pdfium.PdfDocument(str(self.scan))
+        try:
+            pages = [p.render(scale=200 / 72, grayscale=True).to_pil().rotate(90, expand=True) for p in doc]
+        finally:
+            doc.close()
+        pdf = side / "sideways.pdf"
+        pages[0].save(pdf, save_all=True, append_images=pages[1:], resolution=200)
+        copy = side / "copy.pdf"
+        shutil.copyfile(pdf, copy)
+        info = pdfinfo.classify(copy, [1])[0]
+        self.assertGreater(info.width, info.height, "scanned sideways, the page is landscape")
+        turn = pdfinfo.orientation(copy, 1)
+        self.assertEqual(turn, 90, "Tesseract says it must turn a quarter clockwise")
+        pdfinfo.turn_pages(copy, {1: turn})
+        info = pdfinfo.classify(copy, [1])[0]
+        self.assertLess(info.width, info.height, "turned, it's a portrait page again")
+        self.assertEqual(pdfinfo.orientation(copy, 1), 0, "and upright")
+
     def test_cache_reads_once(self):
         self.read(self.pdf, "--engines", "pdfplumber,pypdfium2")
         cached = sorted(Path(os.environ["PDF_CROSSCHECK_CACHE"]).glob("*pdfplumber*"))

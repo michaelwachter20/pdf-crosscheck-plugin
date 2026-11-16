@@ -32,7 +32,13 @@ other; on a scan each table is voted on by itself, its words row by row (_scanne
 
 **Pictures** are described by their size, caption, the text in them, and a describe engine's sentence (Florence-2).
 
-Known limits for now: columns are read across (line by line over the whole width).
+**Turned text** (a note up the margin, a sideways title) is read by itself, after the page's body: a word whose box is
+far taller than wide is taken out of the lines (it would join every line beside it) and voted on as a region of its
+own, in its own direction (turned_order), when the page's lead reader sees turned text too and readers of two families
+or more do (one reader's tall boxes, around a stacked equation, stay in the lines). The text-layer readers that know a letter's direction (pdfplumber) put
+its letters in reading order first.
+
+**Every word as the page shows it** (tokens.printed): a soft hyphen inside a word is the hyphen it prints.
 """
 
 from __future__ import annotations
@@ -46,6 +52,7 @@ from .engines import ENGINES, SCAN_TABLES, STRUCTURE_OCR, STRUCTURE_TABLES, STRU
 from .model import Box, EngineResult, PageReading, TableGrid, Word, inside
 from .pdfinfo import PageInfo
 from .tokens import normalize as normalize_text
+from .tokens import printed
 
 CAPTION = re.compile(r"^(figure|fig\.|photo|exhibit|detail|plate|image)\b", re.IGNORECASE)
 CAPTION_GAP = 30.0          # points between a picture and its caption, at most
@@ -152,16 +159,65 @@ def order_lines(words: list[Word]) -> list[list[int]]:
     return [sorted(r[2], key=lambda k: words[k].box[0]) for r in rows]
 
 
+def _gaps(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The empty stretches between spans (x or y ranges), in order."""
+    spans = sorted(spans)
+    found, reach = [], spans[0][1]
+    for start, end in spans[1:]:
+        if start > reach:
+            found.append((reach, start))
+        reach = max(reach, end)
+    return found
+
+
+def _gutter(words: list[Word], height: float, text_only: bool = False) -> tuple[float, float] | None:
+    """The widest empty vertical strip through all of `words` that is a gutter between columns: twice the usual word
+    height wide, or, between two columns of text, one word height and three times the usual space between words on a
+    line: a narrow gutter, not the spaces of a form or a table whose words line up. Columns of text have four lines
+    or more on each side, three words a line or more on average, and each side is a fifth of the width or more (a
+    table's columns have a word or two a line). With `text_only` a wide gutter must be between columns of text too."""
+    boxes = [w.box for w in words if w.box]
+    gaps = _gaps([(b[0], b[2]) for b in boxes])
+    if not gaps:
+        return None
+    gap = max(gaps, key=lambda g: g[1] - g[0])
+    wide = gap[1] - gap[0]
+    if wide >= 2.0 * height and not text_only:
+        return gap
+    spaces = []
+    for line in order_lines(words):
+        spaces += [words[b].box[0] - words[a].box[2] for a, b in zip(line, line[1:])
+                   if words[b].box[0] > words[a].box[2] and not words[a].box[2] <= gap[0] < words[b].box[0]]
+    if wide < max(height, 3 * (statistics.median(spaces) if spaces else 0.0)):
+        return None
+    left = [w for w in words if w.box and w.box[2] <= gap[0] + 0.01]
+    right = [w for w in words if w.box and w.box[0] >= gap[1] - 0.01]
+    x0, x1 = min(b[0] for b in boxes), max(b[2] for b in boxes)
+    if min(gap[0] - x0, x1 - gap[1]) < 0.2 * (x1 - x0):
+        return None
+    for side in (left, right):
+        lines = order_lines(side)
+        if len(lines) < 4 or len(side) < 3 * len(lines):
+            return None
+    return gap
+
+
 def xy_blocks(words: list[Word], depth: int = 0) -> list[Box]:
     """The page's blocks in reading order: a recursive XY-cut. Where an empty vertical strip runs the whole height of
-    the words (a gutter between columns, a book's spine), they're cut left and right; else where an empty horizontal
-    strip runs their whole width and is wider than a line's gap, top and bottom; the wider strip goes first. A strip
-    counts when it's at least twice the usual word height wide (vertical) or one and a half (horizontal).
+    the words (a gutter between columns, a book's spine: _gutter), they're cut left and right; else where an empty
+    horizontal strip runs their whole width and is one and a half word heights wide (wider than a line's gap), top and
+    bottom; the wider strip goes first. Columns under a heading that runs across them (a title bar just above two
+    columns) have no such strip: a narrower one (from 0.6 of a word height) is cut too when it leaves a gutter below
+    or above it.
 
     >>> left = [Word(w, (x, y, x + 40, y + 10)) for y in (0, 15, 30) for w, x in (("a", 0), ("b", 50))]
     >>> right = [Word("c", (x, y, x + 40, y + 10)) for y in (0, 15, 30) for x in (200, 250)]
     >>> xy_blocks(left + right)
     [(0, 0, 90, 40), (200, 0, 290, 40)]
+    >>> bar = [Word("SECTION", (0, -26, 300, -14))]
+    >>> cols = [Word("w", (x, y, x + 30, y + 12)) for y in (0, 14, 28, 42) for x in (0, 35, 70, 118, 153, 188)]
+    >>> xy_blocks(bar + cols)
+    [(0, -26, 300, -14), (0, 0, 100, 54), (118, 0, 218, 54)]
     """
     boxes = [w.box for w in words if w.box]
     if not boxes:
@@ -170,26 +226,26 @@ def xy_blocks(words: list[Word], depth: int = 0) -> list[Box]:
     if depth > 12 or len(boxes) < 4:
         return [whole]
     height = statistics.median(b[3] - b[1] for b in boxes) or 1.0
-
-    def widest_gap(spans: list[tuple[float, float]]) -> tuple[float, float]:
-        spans = sorted(spans)
-        best, reach = (0.0, 0.0), spans[0][1]
-        for start, end in spans[1:]:
-            if start - reach > best[1] - best[0]:
-                best = (reach, start)
-            reach = max(reach, end)
-        return best
-
-    v = widest_gap([(b[0], b[2]) for b in boxes])
-    h = widest_gap([(b[1], b[3]) for b in boxes])
-    v_ok = v[1] - v[0] >= 2.0 * height
-    h_ok = h[1] - h[0] >= 1.5 * height
-    if v_ok and (not h_ok or v[1] - v[0] >= h[1] - h[0]):
+    v = _gutter(words, height)
+    h_gaps = _gaps([(b[1], b[3]) for b in boxes])
+    h = max(h_gaps, key=lambda g: g[1] - g[0]) if h_gaps else None
+    h_ok = h is not None and h[1] - h[0] >= 1.5 * height
+    if v and (not h_ok or v[1] - v[0] >= h[1] - h[0]):
         cut, axis = (v[0] + v[1]) / 2, 0
     elif h_ok:
         cut, axis = (h[0] + h[1]) / 2, 1
     else:
-        return [whole]
+        for gap in h_gaps:
+            if gap[1] - gap[0] < 0.6 * height:
+                continue
+            middle = (gap[0] + gap[1]) / 2
+            sides = ([w for w in words if w.box and (w.box[1] + w.box[3]) / 2 < middle],
+                     [w for w in words if w.box and (w.box[1] + w.box[3]) / 2 >= middle])
+            if any(len(side) >= 4 and _gutter(side, height, text_only=True) for side in sides):
+                cut, axis = middle, 1
+                break
+        else:
+            return [whole]
     first = [w for w in words if w.box and (w.box[axis] + w.box[axis + 2]) / 2 < cut]
     second = [w for w in words if w.box and (w.box[axis] + w.box[axis + 2]) / 2 >= cut]
     return xy_blocks(first, depth + 1) + xy_blocks(second, depth + 1)
@@ -257,6 +313,75 @@ def _merge_side_by_side(words: list[Word], lines: list[list[int]]) -> list[list[
     return merged
 
 
+TURNED_RATIO = 2.5            # a word box this many times taller than wide, with 3 letters or more, is turned text
+
+
+def is_turned(word: Word) -> bool:
+    """True for a word read turned a quarter: its box is far taller than wide (a note up a margin, a sideways title).
+    A lone letter or two (an "I", a "1" in a tall font) isn't.
+
+    >>> is_turned(Word("DRAFT", (40, 300, 49, 340))), is_turned(Word("I", (40, 300, 43, 310)))
+    (True, False)
+    >>> is_turned(Word("Elm", (72, 60, 110, 80)))
+    False
+    """
+    if not word.box:
+        return False
+    wide, tall = word.box[2] - word.box[0], word.box[3] - word.box[1]
+    return sum(c.isalnum() for c in word.text) >= 3 and tall >= TURNED_RATIO * max(wide, 0.1)
+
+
+def turned_words(words: list[Word]) -> set[int]:
+    """The indexes of the turned words among `words`: those is_turned finds, and with them the short words of the same
+    turned lines ("FOR", "R.L.", a dash: too short to be far taller than wide), each taller than wide and in line with
+    a turned word above or below it (the same strip across, at most two strip widths away).
+
+    >>> ws = [Word("DRAFT", (40, 340, 49, 380)), Word("FOR", (40, 320, 49, 338)), Word("Elm", (72, 60, 110, 80))]
+    >>> sorted(turned_words(ws))
+    [0, 1]
+    """
+    found = {i for i, w in enumerate(words) if is_turned(w)}
+    grown = True
+    while grown:
+        grown = False
+        for i, word in enumerate(words):
+            if i in found or not word.box or word.box[3] - word.box[1] < word.box[2] - word.box[0]:
+                continue
+            for j in list(found):
+                other = words[j].box
+                strip = other[2] - other[0]
+                beside = min(word.box[2], other[2]) - max(word.box[0], other[0]) >= 0.5 * (word.box[2] - word.box[0])
+                gap = max(other[1] - word.box[3], word.box[1] - other[3], 0.0)
+                if beside and gap <= 2 * strip:
+                    found.add(i)
+                    grown = True
+                    break
+    return found
+
+
+def turned_order(words: list[Word]) -> list[Word]:
+    """Turned words in reading order: column by column from the left (words whose x ranges overlap make a column),
+    each column bottom to top, the way text turned counterclockwise reads (the usual way: a note up a margin, a
+    drawing's vertical labels; text turned clockwise would come out word by word backwards). Words that share one
+    span of height (an engine's slices of one sideways line) keep the engine's order.
+
+    >>> ws = [Word("NOTE", (40, 300, 49, 330)), Word("DRAFT", (40, 340, 49, 380)), Word("R.L.", (580, 50, 589, 70))]
+    >>> [w.text for w in turned_order(ws)]
+    ['DRAFT', 'NOTE', 'R.L.']
+    """
+    placed = [w for w in words if w.box]
+    columns: list[list[Word]] = []
+    for word in sorted(placed, key=lambda w: w.box[0]):
+        if columns and word.box[0] < max(w.box[2] for w in columns[-1]) - 0.5:
+            columns[-1].append(word)
+        else:
+            columns.append([word])
+    ordered = []
+    for column in columns:
+        ordered += sorted(column, key=lambda w: -w.box[3])
+    return ordered + [w for w in words if not w.box]
+
+
 def in_order(words: list[Word], blocks: list[Box] | None = None) -> list[Word]:
     """The words in reading order: block by block (when the page has blocks and the words have boxes), line by line."""
     if not blocks or any(w.box is None for w in words):
@@ -284,16 +409,18 @@ def _close(box: Box, near: list[Box]) -> bool:
 
 
 def _voters(readings: dict[str, list[Word]], kind: str, blocks: list[Box] | None = None,
-            extra: dict[str, tuple[str, float, list[Word]]] | None = None) -> list[tuple[str, align.Voter, list[Word]]]:
-    """Every engine that votes on this kind of region, its words in the page's order. `extra` adds voters that aren't
-    engines ({name: (family, weight, words)}: a hidden OCR layer)."""
+            extra: dict[str, tuple[str, float, list[Word]]] | None = None,
+            order=None) -> list[tuple[str, align.Voter, list[Word]]]:
+    """Every engine that votes on this kind of region, its words in the page's order (or put in order by `order`,
+    for turned text). `extra` adds voters that aren't engines ({name: (family, weight, words)}: a hidden OCR
+    layer)."""
     found = []
     entries = [(e, ENGINES[e].family, ENGINES[e].weight.get(kind), w) for e, w in readings.items() if e in ENGINES]
     entries += [(name, family, weight, words) for name, (family, weight, words) in (extra or {}).items()]
     for engine, family, weight, words in entries:
         if weight is None or not words:
             continue
-        ordered = in_order(words, blocks)
+        ordered = order(words) if order else in_order(words, blocks)
         placed = all(w.box for w in words)
         ocr = engine in ENGINES and ENGINES[engine].kind == "ocr"
         found.append((engine, align.Voter(engine, family, weight, [w.text for w in ordered], placed=placed, ocr=ocr),
@@ -303,11 +430,11 @@ def _voters(readings: dict[str, list[Word]], kind: str, blocks: list[Box] | None
 
 def _region(readings: dict[str, list[Word]], kind: str, order: tuple[str, ...], page: int, label: str,
             flags: list[Flag], stats: PageDoc, extra: dict | None = None, blocks: list[Box] | None = None,
-            across: bool = False):
-    """Vote on one region, in the order of `blocks` (see xy_blocks). Returns (the pivot's words in order, the tokens
-    each pivot word became, tokens to put before each pivot word, the engines that voted) or None when nobody read
-    anything here."""
-    voters = _voters(readings, kind, blocks, extra)
+            across: bool = False, word_order=None):
+    """Vote on one region, in the order of `blocks` (see xy_blocks), or of `word_order` (turned_order). Returns (the
+    pivot's words in order, the tokens each pivot word became, tokens to put before each pivot word, the engines that
+    voted) or None when nobody read anything here."""
+    voters = _voters(readings, kind, blocks, extra, word_order)
     if across:
         voters = [x for x in voters if x[1].placed]
     if not voters:
@@ -722,7 +849,8 @@ def _figures(info: PageInfo, elements: list[Element], picture_tokens: list[list[
             figures.append(figure)
             continue
         for element in sorted(elements, key=lambda e: abs(e.top - box[3])):
-            if element.kind != "paragraph" or not element.tokens:
+            # Turned text (no box: it's read after the page's body, wherever it was) is never a caption.
+            if element.kind != "paragraph" or not element.tokens or element.box is None:
                 continue
             text = " ".join(t.text for t in element.tokens)
             near = 0 <= element.top - box[3] <= CAPTION_GAP or 0 <= box[1] - element.box[3] <= CAPTION_GAP
@@ -741,9 +869,19 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
     grids = [t for t, _f in tables]
     scan = info.kind == "scan"
     kind = "scan" if scan else info.kind
-    # The text region: every word not on one of the pictures.
-    text_words = {e: [w for w in r.words if not any(inside(w.center, b, 2.0) for b in info.pictures)]
-                  for e, r in readings.items()}
+    # The text region: every word not on one of the pictures, and not turned (read after the body, below).
+    off_pictures = {e: [w for w in r.words if not any(inside(w.center, b, 2.0) for b in info.pictures)]
+                    for e, r in readings.items()}
+    turned = {e: turned_words(ws) for e, ws in off_pictures.items()}
+    # Only text the page's lead reader sees turned, and readers of two families or more: one reader's tall boxes (a
+    # stacked equation, a drawing's labels in a scan) stay where they are, in the lines.
+    first = next((e for e in (STRUCTURE_OCR if info.kind == "scan" else STRUCTURE_TEXT)
+                  if off_pictures.get(e) and ENGINES[e].weight.get(info.kind)), None)
+    families = {ENGINES[e].family for e, found in turned.items() if found and e in ENGINES}
+    if not first or not turned.get(first) or len(families) < 2:
+        turned = {e: set() for e in turned}
+    text_words = {e: [w for i, w in enumerate(ws) if i not in turned[e]] for e, ws in off_pictures.items()}
+    sideways = {e: [w for i, w in enumerate(ws) if i in turned[e]] for e, ws in off_pictures.items()}
     extra = {}
     if scan and info.ocr_layer:
         layer = next((e for e in STRUCTURE_TEXT if text_words.get(e)), None)
@@ -769,6 +907,7 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
         elements = _structure(region[0], region[1], region[2], [] if scan else grids, body, blocks)
     if scan:
         elements += _scanned_tables(text_words, grids, order, info.page, flags, stats, extra, body, blocks)
+    elements += _turned(sideways, kind, order, info, flags, stats)
     if region or elements:
         _mark_tables(elements, tables)
     elif scan:
@@ -813,6 +952,23 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
     stats.elements = join_broken_paragraphs(sorted(elements + figures, key=lambda e: (
         bool(stats.spread and e.box and (e.box[0] + e.box[2]) / 2 > stats.spread), e.block, e.top)))
     return stats
+
+
+def _turned(sideways: dict[str, list[Word]], kind: str, order: tuple[str, ...], info: PageInfo,
+            flags: list[Flag], stats: PageDoc) -> list[Element]:
+    """The page's turned text (turned_words), voted on as a region of its own in its own direction (turned_order): one
+    paragraph after everything else on the page. Readers that place no words turned don't vote on it."""
+    readings = {e: ws for e, ws in sideways.items() if ws}
+    if not readings:
+        return []
+    found = _region(readings, kind, order, info.page, "turned text", flags, stats, word_order=turned_order)
+    if not found:
+        return []
+    stats.voters["turned text"] = found[3]
+    tokens = attach_signs([t for i in range(len(found[0])) for t in found[2][i] + found[1][i]] + found[2][-1])
+    if not tokens:
+        return []
+    return [Element("paragraph", info.height + 1, tokens, 0.0, block=10 ** 6)]
 
 
 def _in_grid(word: Word, grids: list[TableGrid]) -> bool:
@@ -931,6 +1087,10 @@ def compose(results: dict[str, EngineResult], infos: list[PageInfo], title: str,
     The title is the PDF's own (`title`) or, without one, the biggest heading on the first page, or `fallback` (the
     file's name). A heading that is the title becomes the title element, shown once as the document's "#"."""
     usable = {e: to_crop_frame(r, infos) for e, r in results.items() if not r.problem}
+    for result in usable.values():
+        for page in result.pages:
+            for word in page.words:
+                word.text = printed(word.text)
     flags: list[Flag] = []
     bodies = (body_size(usable), body_size(usable, ocr=True))
     align.VOCABULARY.clear()

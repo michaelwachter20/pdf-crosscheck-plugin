@@ -64,10 +64,12 @@ def share(truth: list[str], words: list[str]) -> float:
 
 
 def markdown_words(md: str) -> list[str]:
-    """The Markdown's text as the page has it: captions and the text printed in pictures kept; left out are its
-    comments, a model's descriptions, notes it adds itself (how many places disagreed, a table's finders
+    """The Markdown's text as the page has it: its title, captions and the text printed in pictures kept; left out
+    are its comments, a model's descriptions, notes it adds itself (how many places disagreed, a table's finders
     disagreeing, a picture whose text nobody agreed on) and the "Picture (size)" label."""
-    body = md.split("-->", 1)[1] if "-->" in md else md
+    # The title ("# ...") is the document's own first heading, written once above the note on where it came from.
+    title = md.split("\n", 1)[0][2:] if md.startswith("# ") else ""
+    body = title + "\n" + (md.split("-->", 1)[1] if "-->" in md else md)
     body = re.sub(r"^> \*\*Picture\*\* \([^)]*\):?", "", body, flags=re.M)
     body = re.sub(r"^> Text in it:", "", body, flags=re.M)
     body = re.sub(r"^> (Description|\d+ places? where).*$|^\*The table finders.*$"
