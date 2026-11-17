@@ -9,7 +9,7 @@
 Both are told how many cores they may use (PDF_CROSSCHECK_THREADS, from plan.py). Their models go into the plug-in's
 own `models\\easyocr` and `models\\florence` folders (not Git), like Docling's, so nothing lands in the user's profile
 and removing the plug-in's folder removes them. The installer's "AI models" part downloads them (fetch_models); a
-reading fetches whatever is still missing the first time.
+reading never does: until they're here, each engine says it isn't ready (available_*) and is left out.
 """
 
 from __future__ import annotations
@@ -74,9 +74,16 @@ def _sizes(infos) -> dict:
 
 # --- EasyOCR ---------------------------------------------------------------------------------------------------------
 
+NOT_DOWNLOADED = "its model isn't downloaded yet: Install PDF engines (the AI models part)"
+
+
 def available_easyocr() -> tuple[bool, str]:
+    """Ready only with its models in the plug-in's folder: a reading never downloads one on its own (downloads are the
+    person's choice, asked by the installer)."""
     import easyocr
 
+    if not all((EASYOCR_MODELS / "model" / name).is_file() for name in EASYOCR_FILES):
+        return False, NOT_DOWNLOADED
     return True, easyocr.__version__
 
 
@@ -109,8 +116,11 @@ def read_easyocr(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRea
 # --- Florence-2 ------------------------------------------------------------------------------------------------------
 
 def available_florence() -> tuple[bool, str]:
+    """Ready only once its weights are downloaded (as available_easyocr)."""
     import transformers
 
+    if not (FLORENCE_MODELS / _DONE).is_file():
+        return False, NOT_DOWNLOADED
     return True, f"{FLORENCE} (transformers {transformers.__version__})"
 
 

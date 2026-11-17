@@ -12,7 +12,7 @@
 Docling's models are downloaded into the plug-in's own `models\\docling` folder (not Git), as plain files: the
 Hugging Face cache would make Windows symbolic links, which an ordinary account isn't allowed to make. The
 installer's "AI models" part downloads them all (fetch_models: the layout model, TableFormer, the picture classifier,
-granite-docling's weights); a reading fetches whatever is still missing the first time.
+granite-docling's weights); a reading never does: until they're here, the engine says it isn't ready (available_*).
 
 Docling's elements carry one box each (a paragraph's covers its lines), so their words get no box of their own and
 are compared in Docling's reading order (align.py lets a reader without positions agree in its own order). Tables
@@ -134,9 +134,15 @@ def _table(item, page_height: float) -> TableGrid | None:
 
 # --- Docling ---------------------------------------------------------------------------------------------------------
 
+NOT_DOWNLOADED = "its models aren't downloaded yet: Install PDF engines (the AI models part)"
+
+
 def available_docling() -> tuple[bool, str]:
+    """Ready only with its models downloaded: a reading never downloads them on its own (the installer asks)."""
     import docling  # noqa: F401
 
+    if not _marker(STANDARD).is_file():
+        return False, NOT_DOWNLOADED
     return True, _version()
 
 
@@ -170,6 +176,8 @@ def available_granite_docling() -> tuple[bool, str]:
 
     if not hasattr(vlm_model_specs, "GRANITEDOCLING_TRANSFORMERS"):
         return False, "this Docling has no granite-docling"
+    if not _marker(GRANITE).is_file():
+        return False, NOT_DOWNLOADED
     return True, f"granite-docling-258M (docling {_version()})"
 
 

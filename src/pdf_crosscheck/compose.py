@@ -95,6 +95,11 @@ class Element:
     flag: int | None = None            # a table whose finders disagreed: its review entry
 
 
+# A scanned page no engine read (no OCR engine installed, or every one failed): `read` then ends with an error, so a
+# program storing the reading (Project Analyzer) never takes this note for the page's text.
+NO_READING = "No engine could read this page."
+
+
 @dataclass
 class PageDoc:
     page: int
@@ -923,7 +928,7 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
     if region or elements:
         _mark_tables(elements, tables)
     elif scan:
-        stats.notes.append("No engine could read this page.")
+        stats.notes.append(NO_READING)
     picture_tokens = []
     for n, box in enumerate(info.pictures, start=1):
         on_it = {e: [w for w in r.words if inside(w.center, box, 2.0)] for e, r in readings.items()

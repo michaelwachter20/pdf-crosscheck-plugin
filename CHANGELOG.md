@@ -6,6 +6,16 @@ From a night of scoring six real PDFs against right answers written from their p
 with a hidden OCR layer, two technical textbooks with a text layer, a book scanned in two-page spreads, a scanned
 handbook with tables and equations): `bench` scores a folder of PDFs with their right answers.
 
+- **AI models only when asked for.** EasyOCR, Docling and Florence-2 take every core and gigabytes of memory while
+  they read, so `read` leaves them out unless `--ai` is given (the page's **Use the AI models too** tick) or they're
+  named; their boxes under *Engines to use* start unticked and **Check this computer** never ticks them. Project
+  Analyzer reads a job's scanned pages without them unless its own tick passes `--ai`. `bench --ai` as `read --ai`.
+- **A scan with no OCR engine is refused, not "read".** With only the set-up packages, a scanned page came out as
+  "No engine could read this page." and `read` ended well, so Project Analyzer stored that note as the page's text.
+  Now `read` stops with an error before reading (no OCR engine installed), or after (every OCR engine failed on a
+  page; the files are still written for a person to see).
+- **A reading never downloads a model.** EasyOCR, docTR, Docling, Florence-2 and granite-docling are ready only once
+  their models are in `models\`; until then each shows as missing and is left out, with "Install PDF engines" as why.
 - **The installer downloads the AI models too** (*AI models*, about 2.2 GB): EasyOCR, docTR, Docling, Florence-2 and
   granite-docling, each by its own engine module (`fetch_models`) in the Python it runs in, so a reading never stops
   to download. All of them go into the plug-in's `models\` folder: EasyOCR's (was `~\.EasyOCR`), docTR's (was

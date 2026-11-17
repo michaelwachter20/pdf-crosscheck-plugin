@@ -24,6 +24,60 @@ class InstallTest(unittest.TestCase):
             self.assertTrue(callable(found.fetch_models) and callable(found.models_here), module)
             self.assertIn(folder, (".venv", ".venv-torch"))
 
+    def test_an_engine_without_its_model_is_not_ready(self):
+        """A reading never downloads a model by itself: an AI engine whose model isn't in the plug-in's folder says so
+        and is left out (the installer's AI models part is where downloads are asked for)."""
+        import sys
+        import tempfile
+        import types
+        from unittest import mock
+
+        from pdf_crosscheck.engines import docling_engines, more_ocr, torch_engines
+
+        fakes = {"easyocr": types.SimpleNamespace(__version__="1"), "transformers": types.SimpleNamespace(__version__="1"),
+                 "docling": types.ModuleType("docling"), "onnxtr": types.SimpleNamespace(__version__="1")}
+        with tempfile.TemporaryDirectory() as empty, mock.patch.dict(sys.modules, fakes), \
+                mock.patch.object(torch_engines, "EASYOCR_MODELS", Path(empty) / "easyocr"), \
+                mock.patch.object(torch_engines, "FLORENCE_MODELS", Path(empty) / "florence"), \
+                mock.patch.object(docling_engines, "MODELS", Path(empty) / "docling"), \
+                mock.patch.object(more_ocr, "ONNXTR_MODELS", Path(empty) / "onnxtr"):
+            for check in (torch_engines.available_easyocr, torch_engines.available_florence,
+                          docling_engines.available_docling, more_ocr.available_onnxtr):
+                ok, said = check()
+                self.assertFalse(ok, check.__name__)
+                self.assertIn("Install PDF engines", said, check.__name__)
+            self.assertFalse(torch_engines.models_here() or docling_engines.models_here() or more_ocr.models_here())
+
+    def test_a_scan_without_an_ocr_engine_is_refused(self):
+        """Plug-in set up, its engines not installed: a scanned page can't be read, so the reading stops with an error
+        saying so, instead of a page that only says no engine could read it (which Project Analyzer would store)."""
+        import tempfile
+
+        import makepdf
+        from pdf_crosscheck import engines
+
+        basic = {"pdfplumber", "pdfminer", "pypdfium2"}     # what setting the plug-in up installs
+        saved = dict(engines._checked)
+        engines._checked.update({n: (n in basic, "test" if n in basic else "missing") for n in engines.ENGINES})
+        try:
+            with tempfile.TemporaryDirectory() as home:
+                (Path(home) / "in").mkdir()
+                born, _truth, _picture = makepdf.elm_street(Path(home) / "in" / "elm.pdf")
+                scan = makepdf.scanned(born, Path(home) / "in" / "elm-scan.pdf")
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said):
+                    code = cli.main(["read", str(scan), "--out", str(Path(home) / "out"), "--again"])
+                self.assertEqual(code, 1)
+                self.assertIn("No OCR engine is installed", said.getvalue().strip().splitlines()[-1])
+                self.assertFalse((Path(home) / "out" / "elm-scan.md").exists(), "nothing is written")
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said):
+                    code = cli.main(["read", str(born), "--out", str(Path(home) / "out"), "--again"])
+                self.assertEqual(code, 0, "a PDF with a text layer still reads with the text engines alone")
+        finally:
+            engines._checked.clear()
+            engines._checked.update(saved)
+
     def test_models_stay_in_the_plugins_folder(self):
         from pdf_crosscheck.engines import ROOT, docling_engines, more_ocr, torch_engines
 

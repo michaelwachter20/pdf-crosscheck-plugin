@@ -100,8 +100,8 @@ double-clicked window uses.
    `install --yes` on their yes.
 4. **Models:** `install --yes` now downloads them too (the *AI models* part, about 2.2 GB), all into `models\`:
    Docling's into `models\docling` (about 0.8 GB, plus 0.5 GB for granite-docling), EasyOCR's, docTR's and
-   Florence-2's into `models\easyocr`, `models\onnxtr` and `models\florence`. If that part was skipped, each comes
-   the first time a reading (or the test suite) uses it: tell the user before that.
+   Florence-2's into `models\easyocr`, `models\onnxtr` and `models\florence`. A reading never downloads a model: an
+   engine whose model isn't here shows as missing and is left out.
 5. **Check it:** `machine` should show about 96 GB and 16 logical cores, and `engines` should show every engine ready
    (PdfCraft's two only if ArtCraft's PdfCraft is installed there). Then run the tests:
    `.venv\Scripts\python -m unittest discover -s tests -t tests` (89 tests, about 7 minutes on the laptop).
@@ -156,8 +156,9 @@ Use `--verbose` to see the unmarked words.
 Warn the user before anything long: a heavy engine takes every core while it reads.
 
 1. **Set up and test** (above).
-2. **Bench as is:** `bench "...\Bench Made"`, then `bench "...\Bench"`, with the default engines. Compare with the
-   baseline: the AI models now get the memory they lacked. Note each engine's seconds a page from the JSON, and its
+2. **Bench as is:** `bench "...\Bench Made" --ai`, then `bench "...\Bench" --ai` (the AI models are off by default
+   now: the user found them too much to run unasked; `--ai` puts EasyOCR, Docling and Florence-2 back, as the
+   laptop's baseline had them). Compare with the baseline: the AI models now get the memory they lacked. Note each engine's seconds a page from the JSON, and its
    peak memory (Task Manager, or the `limits.py` cap if one is hit).
 3. **granite-docling, carefully:** time one page first:
    `read "...\Bench Made\photocopy.pdf" --pages 1 --engines granite-docling --again`. At about 4 minutes a page,

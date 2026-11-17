@@ -78,11 +78,24 @@ same reading simply runs more at once, and engines that need more memory come in
 | Docling | docling-parse | text layer, layout, TableFormer tables, picture kinds (PyTorch; needs 2.5 GB free) |
 | granite-docling (258M) | granite | reads the page picture whole (PyTorch; needs 4 GB free: the bigger PC) |
 
+**The AI models are off unless asked for.** EasyOCR, Docling and Florence-2 (marked `*` in Project Analyzer's
+*Engines to use*) each take every core and gigabytes of memory while they read, so a reading leaves them out unless
+**Use the AI models too** is ticked (`read --ai`) or they're ticked by hand; **Check this computer** never ticks them.
+granite-docling, minutes a page, is used only when it's named. Project Analyzer reads a job's scanned pages the same
+way: without the AI models unless its own tick is on.
+
 Docling's models go into the plug-in's `models\docling` folder (about 0.8 GB, plus 0.5 GB for granite-docling), as
 plain files: the Hugging Face cache would need Windows symbolic links, which an ordinary account can't make.
 EasyOCR's, docTR's and Florence-2's models go into `models\easyocr`, `models\onnxtr` and `models\florence` the same
 way, not the user's profile, so removing the plug-in's folder removes them too. **Install PDF engines** downloads
-them all (the *AI models* part, about 2.2 GB); without it, each comes the first time a reading uses it.
+them all (the *AI models* part, about 2.2 GB). A reading never downloads one: until its model is here, an engine
+shows as missing and is left out.
+
+**What a reading does with what's installed.** Set up but with no engines installed, a PDF with a text layer is still
+read (pdfplumber, pdfminer.six, PDFium); a scanned page needs an OCR engine, so `read` stops with an error saying so
+and writes nothing, rather than a page that only says no engine could read it. If every OCR engine fails on a page,
+the files are written for a person to look at but `read` still ends with an error. Project Analyzer then keeps the
+page's old text and tries the file again next time.
 
 Scans are straightened before OCR (`deskew`), so every engine reads the same straight page. A faded scan (a
 photocopy whose ink is a light grey) is also cleaned first: the paper's shade divided out and the ink darkened.

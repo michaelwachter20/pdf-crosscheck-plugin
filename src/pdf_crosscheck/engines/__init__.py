@@ -53,7 +53,7 @@ class Engine:
     frame: str = "crop"                         # where its boxes count from: the crop box, or "sheet" (pdfinfo.py)
     source: str = ""                            # where it comes from, for the "engines" list
     license: str = ""
-    on_by_default: bool = True                  # used when no engines are named (`read` without --engines)
+    on_by_default: bool = True                  # used when no engines are named (an AI model only with `read --ai`)
 
     def function(self, prefix: str):
         return getattr(importlib.import_module(self.module), prefix + self.name.replace("-", "_"))
@@ -191,8 +191,13 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
            source="Weights florence-community/Florence-2-base from Hugging Face (PyTorch, CPU)", license="MIT"),
 )}
 
-# The engines a reading uses when none are named: every one but those that must be asked for.
-DEFAULT = tuple(name for name, engine in ENGINES.items() if engine.on_by_default)
+# The engines a reading uses when none are named: every one but the AI models (`heavy`: a PyTorch model takes every
+# core and gigabytes of memory while it reads) and those that must be asked for. Project Analyzer reads a job's
+# scanned pages this way, so the AI models never run there unless the person ticks them.
+DEFAULT = tuple(name for name, engine in ENGINES.items() if engine.on_by_default and not engine.heavy)
+# What `read --ai` adds: the AI models that are on when asked for (granite-docling, minutes a page, still only when
+# it's named).
+AI_MODELS = tuple(name for name, engine in ENGINES.items() if engine.on_by_default and engine.heavy)
 
 # Which text-layer engine gives a page its structure (headings, paragraphs, tables), best first, and which OCR engine
 # does on a scan. The first one that read the page is used; the others only vote on its words.

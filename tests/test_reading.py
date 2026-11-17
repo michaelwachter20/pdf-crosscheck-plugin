@@ -71,7 +71,8 @@ class ReadingTest(unittest.TestCase):
                 self.assertIn(word, words, f"{word!r} is in the Markdown")
         if self.ocr:
             self.assertIn("Text in it: MH-3 DETAIL", markdown, "the picture's own text, read by OCR")
-        if ENGINES["florence"].available()[0] and "Florence-2" not in said.split("not used:")[-1]:
+        # Florence-2 is an AI model, so it reads only when asked for (--ai): checked when a reading used it.
+        if ENGINES["florence"].available()[0] and "Florence-2 (describes pictures):" in said.split("not used:")[0]:
             figure = next(e for p in data["pages"] for e in p["elements"] if e["kind"] == "figure")
             self.assertTrue(figure["description"], "Florence-2 describes the picture")
 

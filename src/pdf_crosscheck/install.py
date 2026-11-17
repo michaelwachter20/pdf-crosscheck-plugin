@@ -59,7 +59,7 @@ PARTS = (
     Part("node", "Node engines", "LiteParse, pdf2md", 60, "npm, into tools\\node (needs Node.js on the computer)"),
     Part("tesseract", "Tesseract OCR", "Tesseract (and OCRmyPDF, img2table use it)", 80,
          "UB Mannheim's Windows installer, through winget"),
-    # Last: it needs the two Pythons above. Without it each model downloads the first time a reading uses it.
+    # Last: it needs the two Pythons above. Without it the engines that need a model are left out of a reading.
     Part("models", "AI models", "EasyOCR, docTR, Docling, Florence-2, granite-docling", 2200,
          "Hugging Face and EasyOCR's and docTR's own releases, into models\\ (needs the light and PyTorch engines)"),
 )

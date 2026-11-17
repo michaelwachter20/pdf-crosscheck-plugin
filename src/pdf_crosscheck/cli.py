@@ -1,6 +1,6 @@
 """The commands.
 
-    python -m pdf_crosscheck read FILE.pdf [--out FOLDER] [--pages 1-3,7] [--engines a,b] [--fast] [--no-marks]
+    python -m pdf_crosscheck read FILE.pdf [--out FOLDER] [--pages 1-3,7] [--engines a,b] [--ai] [--fast] [--no-marks]
     python -m pdf_crosscheck pages FILE.pdf...   each page's kind, one JSON line per PDF (no OCR: quick)
     python -m pdf_crosscheck engines        which engines are on this computer, and which family each votes for
     python -m pdf_crosscheck engines --names     the ones installed that fit this computer, as JSON (a page's ticks)
@@ -9,8 +9,9 @@
 
 `read` writes NAME.md, NAME.review.md and NAME.json into the output folder (default Documents\\PDF Crosscheck). The
 output folder may not be the PDF's own folder or inside it: a PDF in a job folder leaves that folder untouched.
-Without `--engines` it uses every engine but granite-docling, which takes minutes a page on a CPU and is used only
-when named. `--fast` doesn't OCR pages that have a clean text layer (OCR still reads scans and pictures). Before reading it says
+Without `--engines` it uses every engine but the AI models (EasyOCR, Docling, Florence-2: each takes every core and
+gigabytes of memory while it reads), which come in only with `--ai`, and granite-docling, minutes a page on a CPU,
+used only when named. Project Analyzer reads a job's scanned pages without `--ai` unless the person ticks it. `--fast` doesn't OCR pages that have a clean text layer (OCR still reads scans and pictures). Before reading it says
 the plan (plan.py): which engines, how many at once on this computer, about how long; `--plan` stops there.
 
 `pages` is for a program choosing what to read (Project Analyzer, among a job's thousands of PDFs): for each file one
@@ -26,7 +27,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, compose, machine, markdown, pdfinfo, plan, runner
-from .engines import DEFAULT, ENGINES, check_all
+from .engines import AI_MODELS, DEFAULT, ENGINES, check_all
 from .model import EngineResult
 
 
@@ -56,7 +57,11 @@ def cmd_read(args) -> int:
         print(f"The output folder {out} is the PDF's own folder or inside it. Choose another folder: nothing is ever "
               "written next to the PDF (it may be in a job folder).")
         return 1
+    # The engines named, else the default list; the AI models only when they're named or asked for (--ai, which adds
+    # them to either: the window's tick and its "Engines to use" boxes can both be used).
     wanted = [e.strip() for e in args.engines.split(",")] if args.engines else list(DEFAULT)
+    if args.ai:
+        wanted += [name for name in AI_MODELS if name not in wanted]
     unknown = [e for e in wanted if e not in ENGINES]
     if unknown:
         print(f"Unknown engine {', '.join(unknown)}. `engines` lists them.")
@@ -88,6 +93,13 @@ def cmd_read(args) -> int:
             print(f"  {step.engine.title}: {len(step.pages)} pages, {how}, about {round(step.seconds)} s", flush=True)
         for name, why in reading.skipped:
             print(f"  not used: {ENGINES[name].title}: {why}", flush=True)
+        # Only OCR reads a scanned page. Without an OCR engine it would come out as "no engine could read this page",
+        # which a program storing the reading would take for the page's text: say so and stop instead.
+        scans = [i.page for i in infos if i.kind == "scan"]
+        if scans and not any(step.engine.kind == "ocr" for step in reading.steps):
+            print(f"No OCR engine is installed here, and {_pages(scans)} {'is a scan' if len(scans) == 1 else 'are scans'}"
+                  ": nothing was read. Install the OCR engines first (Install PDF engines).", flush=True)
+            return 1
         if args.plan:
             return 0
         results = plan.execute(reading, work, copy, digest, use_cache=not args.again,
@@ -109,7 +121,24 @@ def cmd_read(args) -> int:
           + (" (each marked [?n] in the Markdown, and listed in the review)." if flags else "."))
     for path in written:
         print(f"  {path}")
+    # Every OCR engine failed on some scanned page: the files are written for a person to see, but the reading isn't
+    # whole, so it ends with an error (the last line says why) and isn't taken for the PDF's text.
+    unread = [p.page for p in document.pages if compose.NO_READING in p.notes]
+    if unread:
+        print(f"No engine could read {_pages(unread)}: the reading isn't complete.", flush=True)
+        return 1
     return 0
+
+
+def _pages(numbers: list[int]) -> str:
+    """Page numbers in words: "page 3", "pages 1, 2 and 5".
+
+    >>> _pages([3]), _pages([1, 2, 5])
+    ('page 3', 'pages 1, 2 and 5')
+    """
+    if len(numbers) == 1:
+        return f"page {numbers[0]}"
+    return "pages " + ", ".join(map(str, numbers[:-1])) + f" and {numbers[-1]}"
 
 
 # What each engine is good for, in a few words, for the engines page.
@@ -151,17 +180,18 @@ def cmd_engines(args) -> int:
     if args.names:
         # The "Engines to use" tick boxes of Project Analyzer's page: every engine installed that this computer has
         # the memory for (one waiting for memory to be free is listed: it runs when there is), ticked as `read`
-        # uses them when none are named; the AI models marked.
-        print(json.dumps({"choices": [{"value": name, "label": _tick_label(name), "on": ENGINES[name].on_by_default}
+        # uses them when none are named, so the AI models start unticked, and marked.
+        print(json.dumps({"choices": [{"value": name, "label": _tick_label(name), "on": name in DEFAULT}
                                       for name in listed], "note": HEAVY_NOTE}))
         return 0
     if args.suggest:
-        # "Check this computer": the ones it runs well now, and why the others are left out.
+        # "Check this computer": the ones it runs well now, and why the others are left out. Never the AI models:
+        # they take the whole computer while they read, so they're the person's own choice, ticked by hand.
         left = {name: plan.why_not_here(ENGINES[name], here) for name in listed}
-        tick = [name for name in listed if not left[name]]
+        tick = [name for name in listed if not left[name] and not ENGINES[name].heavy]
         out = "; ".join(f"{SHORT.get(n, ENGINES[n].title)} ({why})" for n, why in left.items() if why)
         print(json.dumps({"tick": tick, "note": f"{here.describe()}: {len(tick)} of {len(listed)} ticked."
-                          + (f" Left out: {out}." if out else "")}))
+                          + (f" Left out: {out}." if out else "") + " The AI models (*) are ticked only by hand."}))
         return 0
     rows = []
     for engine in ENGINES.values():
@@ -209,7 +239,7 @@ def cmd_engines(args) -> int:
 
 
 HEAVY_NOTE = ("* An AI model: it needs a lot of memory and every core, runs on its own, and slows the rest of the "
-              "computer while it reads.")
+              "computer while it reads. Off unless you tick it.")
 
 
 def _tick_label(name: str) -> str:
@@ -257,7 +287,8 @@ def cmd_bench(args) -> int:
     for pdf in pdfs:
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            code = main(["read", str(pdf), "--out", str(out)] + (["--engines", args.engines] if args.engines else []))
+            code = main(["read", str(pdf), "--out", str(out)] + (["--engines", args.engines] if args.engines else [])
+                        + (["--ai"] if args.ai else []))
         if code:
             print(f"{pdf.stem:14} couldn't be read: {said.getvalue().strip().splitlines()[-1:]}")
             continue
@@ -317,6 +348,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="the output folder (default Documents\\PDF Crosscheck)")
     p.add_argument("--pages", default="", help='pages, like "1-3,7" (default all)')
     p.add_argument("--engines", default="", help="only these engines, separated by commas")
+    p.add_argument("--ai", action="store_true",
+                   help="also the AI models (EasyOCR, Docling, Florence-2): slower, they take every core")
     p.add_argument("--fast", action="store_true", help="don't OCR pages with a clean text layer")
     p.add_argument("--no-marks", action="store_true", help="leave the [?n] marks out of the Markdown")
     p.add_argument("--again", action="store_true", help="read again, not from the cache")
@@ -335,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--verbose", action="store_true", help="also list the wrong words that weren't marked")
     # granite-docling isn't in a reading unless it's named, so scoring it needs this (a list with it and the others).
     p.add_argument("--engines", default="", help="only these engines, separated by commas (default as `read`)")
+    p.add_argument("--ai", action="store_true", help="also the AI models, as `read --ai`")
     p.set_defaults(run=cmd_bench)
     p = sub.add_parser("install", help="list the engine parts that are missing; --yes installs them")
     p.add_argument("--yes", action="store_true", help="download and install them (about 4 GB when all are missing)")

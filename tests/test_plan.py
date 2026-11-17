@@ -115,8 +115,53 @@ class EngineTicksTest(unittest.TestCase):
         answer = self.answer("--names", BIG)
         on = {c["value"]: c["on"] for c in answer["choices"]}
         self.assertFalse(on["granite-docling"], "minutes a page: not ticked at first")
-        self.assertTrue(all(v for k, v in on.items() if k != "granite-docling"))
         self.assertNotIn("granite-docling", engines.DEFAULT, "nor used by `read` when no engines are named")
+        self.assertNotIn("granite-docling", engines.AI_MODELS, "nor by `read --ai`: only when it's named")
+
+    def test_ai_models_only_when_ticked(self):
+        """The AI models take the whole computer while they read: never by default (Project Analyzer reads a job's
+        scans with the default list), only with --ai or when named, and never ticked for the person."""
+        heavy = {name for name, e in engines.ENGINES.items() if e.heavy}
+        self.assertEqual(set(engines.AI_MODELS), {"easyocr", "docling", "florence"})
+        self.assertFalse(heavy & set(engines.DEFAULT), "no AI model in the default list")
+        on = {c["value"]: c["on"] for c in self.answer("--names", BIG)["choices"]}
+        self.assertTrue(all(not v for k, v in on.items() if k in heavy), "the AI models start unticked")
+        self.assertTrue(all(v for k, v in on.items() if k not in heavy), "every other engine starts ticked")
+        big = self.answer("--suggest", BIG)
+        self.assertFalse(heavy & set(big["tick"]), "Check this computer never ticks one, even with memory to spare")
+        self.assertIn("ticked only by hand", big["note"])
+
+    def test_read_takes_the_ai_models_only_when_asked(self):
+        from pdf_crosscheck import cli
+
+        import tempfile
+
+        import makepdf
+
+        def planned(*words):
+            """The plan `read --plan` says, on a big made-up computer with every engine installed."""
+            said = io.StringIO()
+            saved = dict(engines._checked)
+            engines._checked.update({name: (True, "test") for name in engines.ENGINES})
+            try:
+                with tempfile.TemporaryDirectory() as home, contextlib.redirect_stdout(said), \
+                        mock.patch.object(machine, "this_machine", return_value=BIG):
+                    pdf = Path(home) / "in" / "elm.pdf"
+                    pdf.parent.mkdir()
+                    makepdf.elm_street(pdf)
+                    cli.main(["read", str(pdf), "--out", str(Path(home) / "out"), "--plan", *words])
+            finally:
+                engines._checked.clear()
+                engines._checked.update(saved)
+            return said.getvalue()
+
+        plain, ai = planned(), planned("--ai")
+        self.assertNotIn("EasyOCR", plain, "no AI model without --ai")
+        self.assertIn("EasyOCR", ai)
+        self.assertIn("Docling", planned("--engines", "tesseract,docling"), "named, it's used")
+        named_ai = planned("--engines", "tesseract", "--ai")
+        self.assertIn("Tesseract", named_ai)
+        self.assertIn("EasyOCR", named_ai, "--ai adds the AI models to the engines named")
 
     def test_check_this_computer(self):
         laptop = self.answer("--suggest", Machine(6.8, 1.8, 12, ""))
@@ -125,7 +170,8 @@ class EngineTicksTest(unittest.TestCase):
         self.assertNotIn("granite-docling", laptop["tick"])
         self.assertIn("Docling (needs 2.5 GB free, 1.8 GB is free now)", laptop["note"])
         big = self.answer("--suggest", BIG)
-        self.assertIn("docling", big["tick"])
+        self.assertIn("tesseract", big["tick"])
+        self.assertNotIn("docling", big["tick"], "an AI model is ticked only by hand, even with memory to spare")
         self.assertNotIn("granite-docling", big["tick"], "too slow for every page even with memory to spare")
         self.assertIn("granite-docling (about 4 minutes a page here)", big["note"])
 
@@ -135,6 +181,9 @@ class EngineTicksTest(unittest.TestCase):
         field = next(f for f in read["fields"] if f.get("option") == "--engines")
         self.assertEqual((field["kind"], field["choices_from"], field["suggest_from"]),
                          ("ticks", "engines --names", "engines --suggest"))
+        ai = next(f for f in read["fields"] if f.get("option") == "--ai")
+        self.assertEqual(ai["kind"], "tick", "the AI models have a tick of their own on the page")
+        self.assertFalse(ai.get("more"), "shown, not hidden under more options")
 
 
 if __name__ == "__main__":

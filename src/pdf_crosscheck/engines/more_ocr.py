@@ -161,8 +161,11 @@ def read_windows_ocr(pdf: Path, pages: list[int], work: Path, infos) -> list[Pag
 # --- docTR (OnnxTR) --------------------------------------------------------------------------------------------------
 
 def available_onnxtr() -> tuple[bool, str]:
+    """Ready only with its models downloaded: a reading never downloads them on its own (the installer asks)."""
     import onnxtr
 
+    if not models_here():
+        return False, "its models aren't downloaded yet: Install PDF engines (the AI models part)"
     return True, getattr(onnxtr, "__version__", "installed")
 
 
