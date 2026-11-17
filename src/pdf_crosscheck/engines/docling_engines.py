@@ -9,7 +9,7 @@
   page picture and writes the page out whole: an OCR-like reader of its own family, slow on a CPU (tens of seconds a
   page) but small enough for a laptop.
 
-Docling's models are downloaded into the plug-in's own `models\docling` folder (not Git), as plain files: the
+Docling's models are downloaded into the plug-in's own `models\\docling` folder (not Git), as plain files: the
 Hugging Face cache would make Windows symbolic links, which an ordinary account isn't allowed to make. The first
 reading downloads what it needs (the layout model, TableFormer, the picture classifier; granite-docling's weights
 the first time it runs); later ones use them as they are.
