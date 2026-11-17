@@ -7,7 +7,8 @@
   only its weights.
 
 Both are told how many cores they may use (PDF_CROSSCHECK_THREADS, from plan.py). Their models are downloaded the
-first time, into the user's cache folder.
+first time. EasyOCR's go into the plug-in's own `models\\easyocr` folder (not Git), like Docling's, so nothing lands
+in the user's profile and removing the plug-in's folder removes them; Florence-2's still go to Hugging Face's cache.
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from ..model import PageReading, words_from_line
 from . import render
 
 FLORENCE = "florence-community/Florence-2-base"
+# EasyOCR's models and its (unused) custom-network folder: without both, it makes ~\.EasyOCR in the user's profile.
+EASYOCR_MODELS = Path(__file__).resolve().parents[3] / "models" / "easyocr"
 FLORENCE_TASK = "<DETAILED_CAPTION>"     # a sentence or two: the longest one rambled and guessed numbers
 
 
@@ -43,7 +46,9 @@ def read_easyocr(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRea
     import torch
 
     torch.set_num_threads(_threads())
-    reader = easyocr.Reader(["en"], gpu=False, verbose=False)
+    reader = easyocr.Reader(["en"], gpu=False, verbose=False,
+                            model_storage_directory=str(EASYOCR_MODELS / "model"),
+                            user_network_directory=str(EASYOCR_MODELS / "user_network"))
     # Its text detector works on the page scaled to `canvas` pixels on the long side; its first layer alone holds 64
     # copies of that picture as numbers (a 2560-pixel page: 1.3 GB in one block), so the page it reads is sized to
     # the memory it may use: full 300 dpi with 6 GB or more, about 150 dpi with 3, about 115 dpi below that.

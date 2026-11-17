@@ -80,6 +80,8 @@ same reading simply runs more at once, and engines that need more memory come in
 
 Docling's models go into the plug-in's `models\docling` folder (about 0.8 GB, plus 0.5 GB for granite-docling), as
 plain files: the Hugging Face cache would need Windows symbolic links, which an ordinary account can't make.
+EasyOCR's and docTR's models go into `models\easyocr` and `models\onnxtr` the same way, not the user's profile, so
+removing the plug-in's folder removes them too.
 
 Scans are straightened before OCR (`deskew`), so every engine reads the same straight page. A faded scan (a
 photocopy whose ink is a light grey) is also cleaned first: the paper's shade divided out and the ink darkened.

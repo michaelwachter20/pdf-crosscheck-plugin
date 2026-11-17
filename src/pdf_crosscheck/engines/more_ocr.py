@@ -25,6 +25,10 @@ from .textlayer import _is_turned, _turned_words
 from ..model import PageReading, Word, words_from_line
 from . import render
 
+# docTR's models go into the plug-in's own `models\onnxtr` folder (not Git), like Docling's: by default OnnxTR puts
+# them in ~\.cache\onnxtr in the user's profile, which removing the plug-in wouldn't clean up.
+ONNXTR_MODELS = Path(__file__).resolve().parents[3] / "models" / "onnxtr"
+
 
 def _threads() -> int:
     return max(1, int(os.environ.get("PDF_CROSSCHECK_THREADS", "1") or 1))
@@ -151,7 +155,9 @@ def available_onnxtr() -> tuple[bool, str]:
 
 def read_onnxtr(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
     """docTR's words (relative boxes on the page picture, turned into points) with their confidence. The models are
-    downloaded the first time, into the user's cache folder."""
+    downloaded the first time, into ONNXTR_MODELS."""
+    # OnnxTR reads ONNXTR_CACHE_DIR when it fetches a model; this process runs only this engine (runner.py).
+    os.environ["ONNXTR_CACHE_DIR"] = str(ONNXTR_MODELS)
     from onnxtr.io import DocumentFile
     from onnxtr.models import ocr_predictor
 
