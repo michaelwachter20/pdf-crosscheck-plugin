@@ -3,7 +3,8 @@ put it here. `python -m pdf_crosscheck install` lists what's missing; `install -
 "Install PDF engines" page asks first, then runs that).
 
 Everything goes into the plug-in's own folder, never into the computer's Python or Program Files: its two Pythons
-(.venv, .venv-torch), and `tools\\` for Poppler, a Java runtime and the Node engines. The one exception is Tesseract,
+(.venv, .venv-torch), `tools\\` for Poppler, a Java runtime and the Node engines, and `models\\` for the AI models
+(each engine module downloads its own: fetch_models). The one exception is Tesseract,
 which has a Windows installer of its own (it asks Windows for permission). PdfCraft comes with ArtCraft, which
 Project Analyzer's "What's installed" page sets up.
 
@@ -52,13 +53,21 @@ PARTS = (
     Part("python", "Light engines", "pypdf, PyMuPDF, OCRmyPDF, Windows OCR, docTR, RapidOCR, OpenDataLoader, Camelot, "
          "Tabula, img2table", 1400, "pypi.org, into the plug-in's own Python (.venv)"),
     Part("torch", "PyTorch engines", "EasyOCR, Florence-2, Docling, granite-docling", 2500,
-         "pypi.org and download.pytorch.org (CPU builds), into .venv-torch; their models come on first use"),
+         "pypi.org and download.pytorch.org (CPU builds), into .venv-torch; their models are the AI models part"),
     Part("poppler", "Poppler", "pdftotext", 45, "Poppler for Windows (GitHub releases), into tools\\poppler"),
     Part("java", "Java runtime", "for OpenDataLoader and Tabula", 50, "Eclipse Temurin 21 JRE, into tools\\java"),
     Part("node", "Node engines", "LiteParse, pdf2md", 60, "npm, into tools\\node (needs Node.js on the computer)"),
     Part("tesseract", "Tesseract OCR", "Tesseract (and OCRmyPDF, img2table use it)", 80,
          "UB Mannheim's Windows installer, through winget"),
+    # Last: it needs the two Pythons above. Without it each model downloads the first time a reading uses it.
+    Part("models", "AI models", "EasyOCR, docTR, Docling, Florence-2, granite-docling", 2200,
+         "Hugging Face and EasyOCR's and docTR's own releases, into models\\ (needs the light and PyTorch engines)"),
 )
+
+# The engine modules that download their own models (fetch_models) and say whether they're here (models_here), and
+# the Python each runs in.
+MODEL_MODULES = (("more_ocr", ".venv", "docTR"), ("torch_engines", ".venv-torch", "EasyOCR and Florence-2"),
+                 ("docling_engines", ".venv-torch", "Docling and granite-docling"))
 
 
 def _python(folder: str) -> Path:
@@ -91,15 +100,20 @@ def is_here(part: Part) -> bool:
         return all((base / name.rsplit("@", 1)[0] / "package.json").is_file() for name in NODE_PACKAGES)
     if part.key == "tesseract":
         return programs.find("tesseract") is not None
+    if part.key == "models":
+        import importlib
+
+        return all(importlib.import_module(f"pdf_crosscheck.engines.{module}").models_here()
+                   for module, _python_folder, _what in MODEL_MODULES)
     return False
 
 
 # --- installing --------------------------------------------------------------------------------------------------
 
-def _run(command: list[str], say, cwd: Path | None = None) -> None:
+def _run(command: list[str], say, cwd: Path | None = None, env: dict | None = None) -> None:
     """Run a command, passing its lines on as they come. Raises RuntimeError when it fails."""
     process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                               encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+                               encoding="utf-8", errors="replace", creationflags=NO_WINDOW, env=env)
     last = ""
     for line in process.stdout:
         line = line.rstrip()
@@ -176,6 +190,16 @@ def install(part: Part, say=print) -> None:
             raise RuntimeError("winget isn't here: get Tesseract from github.com/UB-Mannheim/tesseract/wiki")
         _run([winget, "install", "--id", "UB-Mannheim.TesseractOCR", "-e", "--accept-source-agreements",
               "--accept-package-agreements"], say)
+    elif part.key == "models":
+        # Each engine module downloads its own, in the Python it runs in (as runner.py starts it), so the files are
+        # the ones a reading looks for.
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+        for module, folder, what in MODEL_MODULES:
+            if not _python(folder).is_file():
+                raise RuntimeError(f"{what} needs {folder}: install the light and PyTorch engines first")
+            say(f"    {what}...")
+            _run([str(_python(folder)), "-c", f"from pdf_crosscheck.engines import {module} as m; m.fetch_models()"],
+                 say, env=env)
     if not is_here(part):
         raise RuntimeError("it was installed, but still can't be found")
 
@@ -206,6 +230,8 @@ def where(part: Part) -> str:
         return short(programs.tools_folder() / "node")
     if part.key == "tesseract":
         return short(programs.find("tesseract"))
+    if part.key == "models":
+        return short(ROOT / "models")
     return ""
 
 

@@ -10,9 +10,9 @@
   page) but small enough for a laptop.
 
 Docling's models are downloaded into the plug-in's own `models\\docling` folder (not Git), as plain files: the
-Hugging Face cache would make Windows symbolic links, which an ordinary account isn't allowed to make. The first
-reading downloads what it needs (the layout model, TableFormer, the picture classifier; granite-docling's weights
-the first time it runs); later ones use them as they are.
+Hugging Face cache would make Windows symbolic links, which an ordinary account isn't allowed to make. The
+installer's "AI models" part downloads them all (fetch_models: the layout model, TableFormer, the picture classifier,
+granite-docling's weights); a reading fetches whatever is still missing the first time.
 
 Docling's elements carry one box each (a paragraph's covers its lines), so their words get no box of their own and
 are compared in Docling's reading order (align.py lets a reader without positions agree in its own order). Tables
@@ -28,13 +28,33 @@ from ..model import PageReading, TableGrid, Word
 
 
 MODELS = Path(__file__).resolve().parents[3] / "models" / "docling"
+# Which of Docling's models each engine needs: its standard pipeline, and granite-docling alone.
+STANDARD = dict(with_layout=True, with_tableformer=True, with_picture_classifier=True, with_easyocr=True)
+GRANITE = dict(with_layout=False, with_tableformer=False, with_picture_classifier=False, with_granitedocling=True)
+
+
+def _marker(which: dict) -> Path:
+    """The file written once the models `which` names are downloaded."""
+    return MODELS / (".have-" + "-".join(sorted(k for k, v in which.items() if v)))
+
+
+def models_here() -> bool:
+    """Docling's models and granite-docling's are in the plug-in's models folder (what the installer looks for)."""
+    return _marker(STANDARD).is_file() and _marker(GRANITE).is_file()
+
+
+def fetch_models() -> None:
+    """Download Docling's models and granite-docling's into MODELS, skipping what's already there. Run by the
+    installer, in this Python (.venv-torch)."""
+    _models(**STANDARD)
+    _models(**GRANITE)
 
 
 def _models(**which) -> Path:
     """The folder of Docling's models, downloading the ones asked for that aren't there yet."""
     from docling.utils.model_downloader import download_models
 
-    marker = MODELS / (".have-" + "-".join(sorted(k for k, v in which.items() if v)))
+    marker = _marker(which)
     if not marker.is_file():
         MODELS.mkdir(parents=True, exist_ok=True)
         download_models(output_dir=MODELS, progress=False, with_code_formula=False, with_rapidocr=False, **which)
@@ -127,8 +147,7 @@ def read_docling(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRea
     from docling.document_converter import DocumentConverter, PdfFormatOption
 
     sizes = {i.page: (i.width, i.height) for i in infos}
-    options = PdfPipelineOptions(artifacts_path=str(_models(with_layout=True, with_tableformer=True,
-                                                             with_picture_classifier=True, with_easyocr=True)))
+    options = PdfPipelineOptions(artifacts_path=str(_models(**STANDARD)))
     options.do_ocr = any(i.kind != "text" for i in infos if i.page in pages)   # only where there are pictures
     options.do_table_structure = True
     options.do_picture_classification = True
@@ -166,8 +185,7 @@ def read_granite_docling(pdf: Path, pages: list[int], work: Path, infos) -> list
     torch.set_num_threads(_threads())
     sizes = {i.page: (i.width, i.height) for i in infos}
     options = VlmPipelineOptions(vlm_options=vlm_model_specs.GRANITEDOCLING_TRANSFORMERS,
-                                 artifacts_path=str(_models(with_layout=False, with_tableformer=False,
-                                                            with_picture_classifier=False, with_granitedocling=True)))
+                                 artifacts_path=str(_models(**GRANITE)))
     converter = DocumentConverter(format_options={
         InputFormat.PDF: PdfFormatOption(pipeline_cls=VlmPipeline, pipeline_options=options)})
     found = []

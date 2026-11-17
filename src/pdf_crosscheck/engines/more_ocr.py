@@ -30,6 +30,19 @@ from . import render
 ONNXTR_MODELS = Path(__file__).resolve().parents[3] / "models" / "onnxtr"
 
 
+def models_here() -> bool:
+    """docTR's two models (finding words, reading them) are in the plug-in's models folder."""
+    return len(list((ONNXTR_MODELS / "models").glob("*.onnx"))) >= 2
+
+
+def fetch_models() -> None:
+    """Download docTR's models into ONNXTR_MODELS (building its reader fetches them). Run by the installer, in .venv."""
+    os.environ["ONNXTR_CACHE_DIR"] = str(ONNXTR_MODELS)
+    from onnxtr.models import ocr_predictor
+
+    ocr_predictor()
+
+
 def _threads() -> int:
     return max(1, int(os.environ.get("PDF_CROSSCHECK_THREADS", "1") or 1))
 

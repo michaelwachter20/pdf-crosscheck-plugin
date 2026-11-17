@@ -12,8 +12,24 @@ from pdf_crosscheck import cli, install
 class InstallTest(unittest.TestCase):
     def test_parts_cover_every_kind_of_download(self):
         keys = {p.key for p in install.PARTS}
-        self.assertEqual(keys, {"python", "torch", "poppler", "java", "node", "tesseract"})
+        self.assertEqual(keys, {"python", "torch", "poppler", "java", "node", "tesseract", "models"})
         self.assertTrue(all(p.size_mb > 0 and p.source for p in install.PARTS))
+        self.assertEqual(install.PARTS[-1].key, "models", "the models come last: they need both Pythons")
+
+    def test_every_model_module_fetches_and_checks_its_own(self):
+        import importlib
+
+        for module, folder, _what in install.MODEL_MODULES:
+            found = importlib.import_module(f"pdf_crosscheck.engines.{module}")
+            self.assertTrue(callable(found.fetch_models) and callable(found.models_here), module)
+            self.assertIn(folder, (".venv", ".venv-torch"))
+
+    def test_models_stay_in_the_plugins_folder(self):
+        from pdf_crosscheck.engines import ROOT, docling_engines, more_ocr, torch_engines
+
+        for folder in (docling_engines.MODELS, more_ocr.ONNXTR_MODELS, torch_engines.EASYOCR_MODELS,
+                       torch_engines.FLORENCE_MODELS):
+            self.assertEqual(folder.parent, ROOT / "models", folder)
 
     def test_listing_downloads_nothing(self):
         said: list[str] = []

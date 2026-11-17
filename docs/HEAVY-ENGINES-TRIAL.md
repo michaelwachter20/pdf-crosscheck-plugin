@@ -98,8 +98,10 @@ double-clicked window uses.
 3. **The rest:** `.venv\Scripts\python -m pdf_crosscheck install` lists what's missing with sizes (about 4 GB when
    everything is: PyTorch CPU builds, Poppler, Java 21, the Node engines, Tesseract). Show the user, and run
    `install --yes` on their yes.
-4. **Models on first use:** Docling's into `models\docling` (about 0.8 GB, plus 0.5 GB for granite-docling); EasyOCR's
-   and Florence-2's from Hugging Face. Tell the user before the first reading that triggers them.
+4. **Models:** `install --yes` now downloads them too (the *AI models* part, about 2.2 GB), all into `models\`:
+   Docling's into `models\docling` (about 0.8 GB, plus 0.5 GB for granite-docling), EasyOCR's, docTR's and
+   Florence-2's into `models\easyocr`, `models\onnxtr` and `models\florence`. If that part was skipped, each comes
+   the first time a reading (or the test suite) uses it: tell the user before that.
 5. **Check it:** `machine` should show about 96 GB and 16 logical cores, and `engines` should show every engine ready
    (PdfCraft's two only if ArtCraft's PdfCraft is installed there). Then run the tests:
    `.venv\Scripts\python -m unittest discover -s tests -t tests` (89 tests, about 7 minutes on the laptop).

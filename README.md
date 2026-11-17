@@ -80,8 +80,9 @@ same reading simply runs more at once, and engines that need more memory come in
 
 Docling's models go into the plug-in's `models\docling` folder (about 0.8 GB, plus 0.5 GB for granite-docling), as
 plain files: the Hugging Face cache would need Windows symbolic links, which an ordinary account can't make.
-EasyOCR's and docTR's models go into `models\easyocr` and `models\onnxtr` the same way, not the user's profile, so
-removing the plug-in's folder removes them too.
+EasyOCR's, docTR's and Florence-2's models go into `models\easyocr`, `models\onnxtr` and `models\florence` the same
+way, not the user's profile, so removing the plug-in's folder removes them too. **Install PDF engines** downloads
+them all (the *AI models* part, about 2.2 GB); without it, each comes the first time a reading uses it.
 
 Scans are straightened before OCR (`deskew`), so every engine reads the same straight page. A faded scan (a
 photocopy whose ink is a light grey) is also cleaned first: the paper's shade divided out and the ink darkened.
@@ -118,7 +119,7 @@ Still to come:
 
 In Project Analyzer: *Plug-ins > Install a plug-in*, then *Set up a plug-in* (its own Python and the first packages),
 then **PDF Crosscheck > Install PDF engines**: it says what's missing and how big it is, asks, and installs it all
-into the plug-in's own folder (about 4 GB when everything is missing). **PDF engines on this computer** shows what's
+into the plug-in's own folder (about 6 GB when everything is missing, the AI models included). **PDF engines on this computer** shows what's
 ready. From the command line, `python -m pdf_crosscheck install` lists what's missing and `install --yes` installs it.
 
 By hand: two Pythons of its own, in the plug-in's folder, so nothing touches the computer's Python:

@@ -6,9 +6,10 @@
   with the weights converted for it (florence-community/Florence-2-base), so no code is downloaded with the model:
   only its weights.
 
-Both are told how many cores they may use (PDF_CROSSCHECK_THREADS, from plan.py). Their models are downloaded the
-first time. EasyOCR's go into the plug-in's own `models\\easyocr` folder (not Git), like Docling's, so nothing lands
-in the user's profile and removing the plug-in's folder removes them; Florence-2's still go to Hugging Face's cache.
+Both are told how many cores they may use (PDF_CROSSCHECK_THREADS, from plan.py). Their models go into the plug-in's
+own `models\\easyocr` and `models\\florence` folders (not Git), like Docling's, so nothing lands in the user's profile
+and removing the plug-in's folder removes them. The installer's "AI models" part downloads them (fetch_models); a
+reading fetches whatever is still missing the first time.
 """
 
 from __future__ import annotations
@@ -22,6 +23,44 @@ from . import render
 FLORENCE = "florence-community/Florence-2-base"
 # EasyOCR's models and its (unused) custom-network folder: without both, it makes ~\.EasyOCR in the user's profile.
 EASYOCR_MODELS = Path(__file__).resolve().parents[3] / "models" / "easyocr"
+EASYOCR_FILES = ("craft_mlt_25k.pth", "english_g2.pth")   # its text finder and its English reader
+# Florence-2's weights as plain files: Hugging Face's own cache would need Windows symbolic links (as for Docling).
+FLORENCE_MODELS = Path(__file__).resolve().parents[3] / "models" / "florence"
+FLORENCE_FILES = ["*.json", "*.safetensors", "*.txt", "*.model"]   # weights, settings and tokenizer; not other formats
+_DONE = ".downloaded"                                                  # written once a download has finished
+
+
+def models_here() -> bool:
+    """EasyOCR's and Florence-2's models are in the plug-in's models folder (what the installer looks for)."""
+    return (all((EASYOCR_MODELS / "model" / name).is_file() for name in EASYOCR_FILES)
+            and (FLORENCE_MODELS / _DONE).is_file())
+
+
+def fetch_models() -> None:
+    """Download EasyOCR's and Florence-2's models into the plug-in's models folder, skipping what's already there.
+    Run by the installer, in this Python (.venv-torch)."""
+    _easyocr_reader()
+    _florence_folder()
+
+
+def _easyocr_reader():
+    """EasyOCR's reader, its models in EASYOCR_MODELS (downloaded the first time)."""
+    import easyocr
+
+    return easyocr.Reader(["en"], gpu=False, verbose=False,
+                          model_storage_directory=str(EASYOCR_MODELS / "model"),
+                          user_network_directory=str(EASYOCR_MODELS / "user_network"))
+
+
+def _florence_folder() -> Path:
+    """Florence-2's folder, downloading it the first time. The `_DONE` mark is written last, so a download cut off
+    half way is finished next time rather than used."""
+    if not (FLORENCE_MODELS / _DONE).is_file():
+        from huggingface_hub import snapshot_download
+
+        snapshot_download(FLORENCE, local_dir=str(FLORENCE_MODELS), allow_patterns=FLORENCE_FILES)
+        (FLORENCE_MODELS / _DONE).write_text("downloaded\n", encoding="utf-8")
+    return FLORENCE_MODELS
 FLORENCE_TASK = "<DETAILED_CAPTION>"     # a sentence or two: the longest one rambled and guessed numbers
 
 
@@ -42,13 +81,10 @@ def available_easyocr() -> tuple[bool, str]:
 
 
 def read_easyocr(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
-    import easyocr
     import torch
 
     torch.set_num_threads(_threads())
-    reader = easyocr.Reader(["en"], gpu=False, verbose=False,
-                            model_storage_directory=str(EASYOCR_MODELS / "model"),
-                            user_network_directory=str(EASYOCR_MODELS / "user_network"))
+    reader = _easyocr_reader()
     # Its text detector works on the page scaled to `canvas` pixels on the long side; its first layer alone holds 64
     # copies of that picture as numbers (a 2560-pixel page: 1.3 GB in one block), so the page it reads is sized to
     # the memory it may use: full 300 dpi with 6 GB or more, about 150 dpi with 3, about 115 dpi below that.
@@ -84,8 +120,9 @@ def _florence():
     from transformers import AutoProcessor, Florence2ForConditionalGeneration
 
     torch.set_num_threads(_threads())
-    processor = AutoProcessor.from_pretrained(FLORENCE)
-    model = Florence2ForConditionalGeneration.from_pretrained(FLORENCE, dtype=torch.float32)
+    folder = str(_florence_folder())
+    processor = AutoProcessor.from_pretrained(folder)
+    model = Florence2ForConditionalGeneration.from_pretrained(folder, dtype=torch.float32)
     return processor, model.eval()
 
 

@@ -6,6 +6,14 @@ From a night of scoring six real PDFs against right answers written from their p
 with a hidden OCR layer, two technical textbooks with a text layer, a book scanned in two-page spreads, a scanned
 handbook with tables and equations): `bench` scores a folder of PDFs with their right answers.
 
+- **The installer downloads the AI models too** (*AI models*, about 2.2 GB): EasyOCR, docTR, Docling, Florence-2 and
+  granite-docling, each by its own engine module (`fetch_models`) in the Python it runs in, so a reading never stops
+  to download. All of them go into the plug-in's `models\` folder: EasyOCR's (was `~\.EasyOCR`), docTR's (was
+  `~\.cache\onnxtr`) and Florence-2's (was Hugging Face's cache, which needs symbolic links) no longer land in the
+  user's profile, so removing the plug-in's folder removes them.
+- After a check that downloaded nothing, the installer says plainly to tick the box and press Check again.
+- No `SyntaxWarning` from `docling_engines.py` (a backslash in its notes).
+
 - **One frame for every engine.** A printed book's PDF often has a larger sheet around the page (its crop box):
   pdfplumber, pdfminer, PDFium, Poppler, OCRmyPDF and Camelot measured from the sheet, the others from the page,
   so their words didn't line up and printer's notes in the margin were read as text. Every reading is now moved into
