@@ -5,17 +5,19 @@ by word, votes, and writes the PDF as Markdown: headings, paragraphs, tables, pi
 in them. A second file, the review, lists every place the readers disagreed, what each one read, and what was chosen.
 Nothing is sent anywhere: every engine runs on this computer.
 
-It is a plug-in for Project Analyzer, and works alone from the command line too.
+It is a tool of its own for the PDFs you choose: in Project Analyzer it's the plug-in page **Read PDFs thoroughly**
+(pick one or several PDFs and an output folder; each becomes its own `.md`), and it works alone from the command line
+too. Project Analyzer reads its jobs with its own PDF reader and never through this plug-in.
 
 ```bash
-python -m pdf_crosscheck read "D:\Specs\Elm Street Drainage.pdf" --out "D:\Reading"
+python -m pdf_crosscheck read "D:\Specs\Elm Street Drainage.pdf" "D:\Specs\MH-3 detail.pdf" --out "D:\Reading"
 python -m pdf_crosscheck engines
 python -m pdf_crosscheck pages "D:\Specs\Elm Street Drainage.pdf"
 ```
 
-`pages` says, quickly and without OCR, what kind each page is (text, mixed, scan, and whether a scan has an old OCR
-layer hidden in it), one line of JSON per PDF. Project Analyzer uses it to send only a job's scanned pages through the
-full reading (the plug-in's `pdf_reader` capability).
+`read` reads the PDFs one after another; one that can't be read doesn't stop the others, and two of the same name
+(from different folders) get `NAME` and `NAME (2)`. `pages` says, quickly and without OCR, what kind each page is
+(text, mixed, scan, and whether a scan has an old OCR layer hidden in it), one line of JSON per PDF.
 
 ## What comes out
 
@@ -23,7 +25,7 @@ full reading (the plug-in's `pdf_reader` capability).
   the review. `--no-marks` leaves the marks out.
 - **`NAME.review.md`**: each engine and how it did; each page, what kind it is, who voted on it and how much they
   agreed; and every disagreement, with the words around it and each engine's reading.
-- **`NAME.json`**: all of it as data (Project Analyzer stores it into a job).
+- **`NAME.json`**: all of it as data, for a program that uses the reading.
 
 ## How the cross-check works
 
@@ -80,9 +82,8 @@ same reading simply runs more at once, and engines that need more memory come in
 
 **The AI models are off unless asked for.** EasyOCR, Docling and Florence-2 (marked `*` in Project Analyzer's
 *Engines to use*) each take every core and gigabytes of memory while they read, so a reading leaves them out unless
-**Use the AI models too** is ticked (`read --ai`) or they're ticked by hand; **Check this computer** never ticks them.
-granite-docling, minutes a page, is used only when it's named. Project Analyzer reads a job's scanned pages the same
-way: without the AI models unless its own tick is on.
+**Also read with the AI models** is ticked (`read --ai`) or they're ticked by hand; **Check this computer** never
+ticks them. granite-docling, minutes a page, is used only when it's named.
 
 Docling's models go into the plug-in's `models\docling` folder (about 0.8 GB, plus 0.5 GB for granite-docling), as
 plain files: the Hugging Face cache would need Windows symbolic links, which an ordinary account can't make.
@@ -95,8 +96,7 @@ shows as missing and is left out, and a reading runs Hugging Face's library offl
 **What a reading does with what's installed.** Set up but with no engines installed, a PDF with a text layer is still
 read (pdfplumber, pdfminer.six, PDFium); a scanned page needs an OCR engine, so `read` stops with an error saying so
 and writes nothing, rather than a page that only says no engine could read it. If every OCR engine fails on a page,
-the files are written for a person to look at but `read` still ends with an error. Project Analyzer then keeps the
-page's old text and tries the file again next time.
+the files are written for a person to look at but `read` still ends with an error.
 
 Scans are straightened before OCR (`deskew`), so every engine reads the same straight page. A faded scan (a
 photocopy whose ink is a light grey) is also cleaned first: the paper's shade divided out and the ink darkened.

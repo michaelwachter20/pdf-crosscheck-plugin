@@ -1,5 +1,5 @@
 """Writing a reading out: NAME.md (the document), NAME.review.md (every place the readers disagreed, and how sure
-each page is) and NAME.json (all of it as data, for Project Analyzer).
+each page is) and NAME.json (all of it as data, for a program that uses the reading).
 
 In NAME.md a word the readers didn't agree on carries a mark, `[?3]`, the number of its entry in the review; a place
 where a reader saw a word the vote dropped is marked the same way, with no word. `--no-marks` leaves the marks out

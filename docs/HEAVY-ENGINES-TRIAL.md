@@ -206,9 +206,9 @@ Warn the user before anything long: a heavy engine takes every core while it rea
 Only if the user asks. Copy them into a local folder outside every repository, for example
 `Documents\PDF Crosscheck\Bench Work`, and write each `NAME.truth.txt` by reading the page. Nothing from them goes
 into the repository: fix the general problem, prove it with a made-up test, and read the diff before committing. A
-drawing sheet has no right reading order, so score it for words found, not their order. Project Analyzer's
-`analyze.py pdfs` (a job's scanned pages through this plug-in) is not part of this trial; at work it would read a
-real job, so it waits until the user asks.
+drawing sheet has no right reading order, so score it for words found, not their order. Project Analyzer no longer
+reads a job's pages through this plug-in at all (its old `analyze.py pdfs` step was removed): the plug-in only reads
+the PDFs a person picks.
 
 ## Results
 

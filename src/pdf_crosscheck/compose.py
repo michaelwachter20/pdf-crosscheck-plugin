@@ -96,7 +96,7 @@ class Element:
 
 
 # A scanned page no engine read (no OCR engine installed, or every one failed): `read` then ends with an error, so a
-# program storing the reading (Project Analyzer) never takes this note for the page's text.
+# program using the reading never takes this note for the page's text.
 NO_READING = "No engine could read this page."
 
 

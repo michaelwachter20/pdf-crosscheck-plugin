@@ -119,8 +119,8 @@ class EngineTicksTest(unittest.TestCase):
         self.assertNotIn("granite-docling", engines.AI_MODELS, "nor by `read --ai`: only when it's named")
 
     def test_ai_models_only_when_ticked(self):
-        """The AI models take the whole computer while they read: never by default (Project Analyzer reads a job's
-        scans with the default list), only with --ai or when named, and never ticked for the person."""
+        """The AI models take the whole computer while they read: never by default, only with --ai or when named, and
+        never ticked for the person."""
         heavy = {name for name, e in engines.ENGINES.items() if e.heavy}
         self.assertEqual(set(engines.AI_MODELS), {"easyocr", "docling", "florence"})
         self.assertFalse(heavy & set(engines.DEFAULT), "no AI model in the default list")
@@ -184,6 +184,9 @@ class EngineTicksTest(unittest.TestCase):
         ai = next(f for f in read["fields"] if f.get("option") == "--ai")
         self.assertEqual(ai["kind"], "tick", "the AI models have a tick of their own on the page")
         self.assertFalse(ai.get("more"), "shown, not hidden under more options")
+        pdfs = next(f for f in read["fields"] if f.get("name") == "pdf")
+        self.assertEqual(pdfs["kind"], "files", "the person picks one or several PDFs")
+        self.assertNotIn("pdf_reader", manifest, "Project Analyzer never reads a job through the plug-in")
 
 
 if __name__ == "__main__":

@@ -1,23 +1,29 @@
 """The commands.
 
-    python -m pdf_crosscheck read FILE.pdf [--out FOLDER] [--pages 1-3,7] [--engines a,b] [--ai] [--fast] [--no-marks]
+    python -m pdf_crosscheck read FILE.pdf [FILE.pdf...] [--out FOLDER] [--pages 1-3,7] [--engines a,b] [--ai] [--fast]
+                                  [--no-marks]
     python -m pdf_crosscheck pages FILE.pdf...   each page's kind, one JSON line per PDF (no OCR: quick)
     python -m pdf_crosscheck engines        which engines are on this computer, and which family each votes for
     python -m pdf_crosscheck engines --names     the ones installed that fit this computer, as JSON (a page's ticks)
     python -m pdf_crosscheck engines --suggest   the ones this computer runs well now, as JSON ("Check this computer")
     python -m pdf_crosscheck machine        this computer's memory, cores and graphics card
 
-`read` writes NAME.md, NAME.review.md and NAME.json into the output folder (default Documents\\PDF Crosscheck). The
-output folder may not be the PDF's own folder or inside it: a PDF in a job folder leaves that folder untouched.
-Without `--engines` it uses every engine but the AI models (EasyOCR, Docling, Florence-2: each takes every core and
-gigabytes of memory while it reads), which come in only with `--ai`, and granite-docling, minutes a page on a CPU,
-used only when named. Project Analyzer reads a job's scanned pages without `--ai` unless the person ticks it. `--fast` doesn't OCR pages that have a clean text layer (OCR still reads scans and pictures). Before reading it says
-the plan (plan.py): which engines, how many at once on this computer, about how long; `--plan` stops there.
+`read` reads each PDF given, one after another, and writes NAME.md, NAME.review.md and NAME.json for each into the
+output folder (default Documents\\PDF Crosscheck); a second PDF of the same name gets "NAME (2)". The output folder
+may not be a PDF's own folder or inside it: a PDF in a job folder leaves that folder untouched. One PDF that can't be
+read doesn't stop the others. Without `--engines` it uses every engine but the AI models (EasyOCR, Docling,
+Florence-2: each takes every core and gigabytes of memory while it reads), which come in only with `--ai`, and
+granite-docling, minutes a page on a CPU, used only when named. `--fast` doesn't OCR pages that have a clean text
+layer (OCR still reads scans and pictures). `--pages` applies to every PDF given. Before reading each PDF it says the
+plan (plan.py): which engines, how many at once on this computer, about how long; `--plan` stops there.
 
-`pages` is for a program choosing what to read (Project Analyzer, among a job's thousands of PDFs): for each file one
-line of JSON, `{"file": ..., "pages": [{"page": 1, "kind": "text", "ocr_layer": false}, ...]}` (kinds as in
-pdfinfo.py: text, mixed, scan; `ocr_layer`: a scan whose old OCR is saved as invisible text over it), or `{"file":
-..., "error": "why"}` for one it can't open. It only reads the files.
+It is Project Analyzer's plug-in page "Read PDFs thoroughly": the person picks the PDFs; Project Analyzer never reads
+a job through it.
+
+`pages` says quickly, without OCR, what kind each page of each PDF is (to choose which are worth a full reading): for
+each file one line of JSON, `{"file": ..., "pages": [{"page": 1, "kind": "text", "ocr_layer": false}, ...]}` (kinds
+as in pdfinfo.py: text, mixed, scan; `ocr_layer`: a scan whose old OCR is saved as invisible text over it), or
+`{"file": ..., "error": "why"}` for one it can't open. It only reads the files.
 """
 
 from __future__ import annotations
@@ -44,7 +50,37 @@ def _inside(path: Path, folder: Path) -> bool:
 
 
 def cmd_read(args) -> int:
-    pdf = Path(args.pdf)
+    """`read`: each PDF given, one after another, into the output folder. One that can't be read is said and the
+    others still are; the exit code is 1 when any couldn't be (the last line says which)."""
+    pdfs = [Path(p) for p in args.pdf]
+    if len(pdfs) == 1:
+        return _read_one(pdfs[0], args, pdfs[0].stem)
+    failed = []
+    for at, (pdf, stem) in enumerate(zip(pdfs, _stems(pdfs)), 1):
+        print(f"\n=== {pdf.name} ({at} of {len(pdfs)})", flush=True)
+        if _read_one(pdf, args, stem) != 0:
+            failed.append(pdf.name)
+    print(f"\nRead {len(pdfs) - len(failed)} of {len(pdfs)} PDFs." + (f" Not read: {', '.join(failed)}." if failed else ""))
+    return 1 if failed else 0
+
+
+def _stems(pdfs: list[Path]) -> list[str]:
+    """The name each PDF's files get in the output folder: its own, with " (2)", " (3)"... for a second PDF of the same
+    name (from another folder), so no reading writes over another's.
+
+    >>> _stems([Path("a/Spec.pdf"), Path("b/Spec.pdf"), Path("b/Plan.pdf"), Path("c/spec.PDF")])
+    ['Spec', 'Spec (2)', 'Plan', 'spec (3)']
+    """
+    seen: dict[str, int] = {}
+    stems = []
+    for pdf in pdfs:
+        count = seen[pdf.stem.lower()] = seen.get(pdf.stem.lower(), 0) + 1
+        stems.append(pdf.stem if count == 1 else f"{pdf.stem} ({count})")
+    return stems
+
+
+def _read_one(pdf: Path, args, stem: str) -> int:
+    """Read one PDF (see the module's description) and write its files as `stem` in the output folder."""
     if not pdf.is_file():
         print(f"There's no file {pdf}.")
         return 1
@@ -113,7 +149,7 @@ def cmd_read(args) -> int:
         if own_title.strip().lower() in (pdf.stem.lower(), pdf.name.lower()):
             own_title = ""   # a title that is only the file's name (Pillow writes one into every PDF it saves)
         document = compose.compose(results, infos, own_title, pdf.name, fallback=pdf.stem)
-        written = markdown.write(document, out, pdf.stem, marks=not args.no_marks)
+        written = markdown.write(document, out, stem, marks=not args.no_marks)
     finally:
         runner.remove_work(work)
     flags = len(document.flags)
@@ -343,8 +379,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pdf_crosscheck", description=__doc__.split("\n\n")[0])
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("read", help="read a PDF with every engine, cross-check, write Markdown")
-    p.add_argument("pdf")
+    p = sub.add_parser("read", help="read PDFs with every engine, cross-check, write Markdown (one .md per PDF)")
+    p.add_argument("pdf", nargs="+", help="one or more PDFs, read one after another")
     p.add_argument("--out", help="the output folder (default Documents\\PDF Crosscheck)")
     p.add_argument("--pages", default="", help='pages, like "1-3,7" (default all)')
     p.add_argument("--engines", default="", help="only these engines, separated by commas")

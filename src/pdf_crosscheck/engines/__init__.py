@@ -207,8 +207,8 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
 )}
 
 # The engines a reading uses when none are named: every one but the AI models (`heavy`: a PyTorch model takes every
-# core and gigabytes of memory while it reads) and those that must be asked for. Project Analyzer reads a job's
-# scanned pages this way, so the AI models never run there unless the person ticks them.
+# core and gigabytes of memory while it reads) and those that must be asked for: the AI models never run unless the
+# person ticks them.
 DEFAULT = tuple(name for name, engine in ENGINES.items() if engine.on_by_default and not engine.heavy)
 # What `read --ai` adds: the AI models that are on when asked for (granite-docling, minutes a page, still only when
 # it's named).

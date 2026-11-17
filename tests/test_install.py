@@ -50,7 +50,7 @@ class InstallTest(unittest.TestCase):
 
     def test_a_scan_without_an_ocr_engine_is_refused(self):
         """Plug-in set up, its engines not installed: a scanned page can't be read, so the reading stops with an error
-        saying so, instead of a page that only says no engine could read it (which Project Analyzer would store)."""
+        saying so, instead of a page that only says no engine could read it (which a program might take for text)."""
         import tempfile
 
         import makepdf
@@ -74,6 +74,41 @@ class InstallTest(unittest.TestCase):
                 with contextlib.redirect_stdout(said):
                     code = cli.main(["read", str(born), "--out", str(Path(home) / "out"), "--again"])
                 self.assertEqual(code, 0, "a PDF with a text layer still reads with the text engines alone")
+        finally:
+            engines._checked.clear()
+            engines._checked.update(saved)
+
+    def test_read_several_pdfs(self):
+        """`read A.pdf B.pdf ...`: each PDF its own Markdown, in order; a second PDF of the same name (from another
+        folder) doesn't write over the first; one that isn't there is said, the others are still read, and the run
+        ends with an error naming it."""
+        import tempfile
+
+        import makepdf
+        from pdf_crosscheck import engines
+
+        basic = {"pdfplumber", "pdfminer", "pypdfium2"}      # quick: the text-layer readers only
+        saved = dict(engines._checked)
+        engines._checked.update({n: (n in basic, "test" if n in basic else "missing") for n in engines.ENGINES})
+        try:
+            with tempfile.TemporaryDirectory() as home:
+                one, two = Path(home) / "a", Path(home) / "b"
+                one.mkdir(), two.mkdir()
+                first, _t, _p = makepdf.elm_street(one / "Elm St spec.pdf")
+                second, _t, _p = makepdf.elm_street(two / "Elm St spec.pdf")
+                out = Path(home) / "out"
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said):
+                    code = cli.main(["read", str(first), str(second), "--out", str(out)])
+                self.assertEqual(code, 0, said.getvalue()[-500:])
+                self.assertTrue((out / "Elm St spec.md").is_file() and (out / "Elm St spec (2).md").is_file())
+                self.assertIn("Read 2 of 2 PDFs.", said.getvalue())
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said):
+                    code = cli.main(["read", str(one / "gone.pdf"), str(first), "--out", str(Path(home) / "out2")])
+                self.assertEqual(code, 1)
+                self.assertTrue((Path(home) / "out2" / "Elm St spec.md").is_file(), "the others are still read")
+                self.assertIn("Not read: gone.pdf.", said.getvalue().strip().splitlines()[-1])
         finally:
             engines._checked.clear()
             engines._checked.update(saved)

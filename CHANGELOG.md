@@ -6,12 +6,17 @@ From a night of scoring six real PDFs against right answers written from their p
 with a hidden OCR layer, two technical textbooks with a text layer, a book scanned in two-page spreads, a scanned
 handbook with tables and equations): `bench` scores a folder of PDFs with their right answers.
 
+- **A tool of its own for the PDFs you choose.** Project Analyzer no longer reads a job's scanned pages through the
+  plug-in (its `pdf_reader` capability is gone): its page **Read PDFs thoroughly** takes one or several PDFs (a field
+  of kind `files`; Browse picks several at once) and writes a Markdown copy of each. `read A.pdf B.pdf ...` reads them
+  one after another; one that can't be read doesn't stop the others (the run then ends with an error naming it), and
+  two of the same name get `NAME` and `NAME (2)`.
 - **AI models only when asked for.** EasyOCR, Docling and Florence-2 take every core and gigabytes of memory while
-  they read, so `read` leaves them out unless `--ai` is given (the page's **Use the AI models too** tick) or they're
-  named; their boxes under *Engines to use* start unticked and **Check this computer** never ticks them. Project
-  Analyzer reads a job's scanned pages without them unless its own tick passes `--ai`. `bench --ai` as `read --ai`.
+  they read, so `read` leaves them out unless `--ai` is given (the page's **Also read with the AI models** tick) or
+  they're named; their boxes under *Engines to use* start unticked and **Check this computer** never ticks them.
+  `bench --ai` as `read --ai`.
 - **A scan with no OCR engine is refused, not "read".** With only the set-up packages, a scanned page came out as
-  "No engine could read this page." and `read` ended well, so Project Analyzer stored that note as the page's text.
+  "No engine could read this page." and `read` ended well, so a program using the reading took that note for text.
   Now `read` stops with an error before reading (no OCR engine installed), or after (every OCR engine failed on a
   page; the files are still written for a person to see).
 - **Nothing in the user's profile, and a quiet install log.** Hugging Face's own notes (which version of each model
