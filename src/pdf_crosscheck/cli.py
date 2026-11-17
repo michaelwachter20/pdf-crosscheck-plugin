@@ -257,7 +257,7 @@ def cmd_bench(args) -> int:
     for pdf in pdfs:
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            code = main(["read", str(pdf), "--out", str(out)])
+            code = main(["read", str(pdf), "--out", str(out)] + (["--engines", args.engines] if args.engines else []))
         if code:
             print(f"{pdf.stem:14} couldn't be read: {said.getvalue().strip().splitlines()[-1:]}")
             continue
@@ -333,6 +333,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("folder")
     p.add_argument("--out", help="where the readings go (default: Bench readings beside the default output)")
     p.add_argument("--verbose", action="store_true", help="also list the wrong words that weren't marked")
+    # granite-docling isn't in a reading unless it's named, so scoring it needs this (a list with it and the others).
+    p.add_argument("--engines", default="", help="only these engines, separated by commas (default as `read`)")
     p.set_defaults(run=cmd_bench)
     p = sub.add_parser("install", help="list the engine parts that are missing; --yes installs them")
     p.add_argument("--yes", action="store_true", help="download and install them (about 4 GB when all are missing)")

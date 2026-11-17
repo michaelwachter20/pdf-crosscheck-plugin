@@ -73,6 +73,8 @@ photo, a PDF made by PdfCraft and one with PdfCraft's hidden OCR layer):
 - `engines` asks the engines whether they're ready four at a time, so it takes half as long.
 - **Tabula with a sign outside plain ASCII in a table** (a soft hyphen, a degree sign) lost that page's tables: Java
   wrote its answer in the Windows code page, not UTF-8. It's now asked for UTF-8 (`-Dstdout.encoding`).
+- `bench --engines` scores a chosen list of engines (granite-docling is in a reading only when it's named).
+  `docs/HEAVY-ENGINES-TRIAL.md` hands the heavy engines' trial on the 96 GB PC over to whoever runs it.
 - `bench` scores punctuation alone (a leader's dots) as no word, doesn't join a word broken at a line end with a
   page number between, and counts "=" as a word however it's spaced.
 

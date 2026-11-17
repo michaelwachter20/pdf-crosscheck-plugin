@@ -202,6 +202,21 @@ class ReadingTest(unittest.TestCase):
             self.assertEqual(render.cleaned(work, 1), expect, source.name)
             self.assertLess(ink, 100, f"{source.name}: its ink is dark for the engines")
 
+    def test_bench_with_chosen_engines(self):
+        """`bench --engines` reads with those engines only: how granite-docling, never in a reading unless named, is
+        scored."""
+        folder = self.home / "bench"
+        folder.mkdir(exist_ok=True)
+        (folder / "elm.pdf").write_bytes(self.pdf.read_bytes())
+        (folder / "elm.truth.txt").write_text("\n".join(" ".join(page) for page in self.truth), encoding="utf-8")
+        out = self.home / "bench-out"
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            code = cli.main(["bench", str(folder), "--out", str(out), "--engines", "pdfplumber,pypdfium2"])
+        self.assertEqual(code, 0, said.getvalue())
+        data = json.loads((out / "elm.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(data["engines"]), {"pdfplumber", "pypdfium2"})
+
     def test_cache_reads_once(self):
         self.read(self.pdf, "--engines", "pdfplumber,pypdfium2")
         cached = sorted(Path(os.environ["PDF_CROSSCHECK_CACHE"]).glob("*pdfplumber*"))

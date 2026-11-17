@@ -11,6 +11,9 @@ PDF (only read) -> copied into a work folder -> engines (each in its own process
   -> document (headings, paragraphs, tables, figures) -> name.md + name.review.md + name.json
 ```
 
+**Working on the big PC (96 GB, CPU only)?** Read [docs/HEAVY-ENGINES-TRIAL.md](docs/HEAVY-ENGINES-TRIAL.md) first:
+the heavy engines' trial, where it stands and the user's rules for it.
+
 ## Where things are
 
 | Path | What |

@@ -1,0 +1,212 @@
+# Trying the heavy engines on the big PC (hand-over)
+
+**For the AI assistant working with the user on the bigger computer.** Read this first, then [CLAUDE.md](../CLAUDE.md)
+and [README.md](../README.md). It says what the user is about to do, where the work stands, the rules they've set,
+and what to bring back. Written 2026-11-16, at commit `e2f37ff` plus this file (v0.2.0, unreleased).
+
+## What the user is doing
+
+Trying every high-end, high-intensity PDF reader on a computer big enough to run them all: a 96 GB, CPU-only PC (its
+NVIDIA card is weak; count it as no card). So far the plug-in has only been run on a 7 GB laptop, where the AI models
+are squeezed or left out. The questions for the day:
+
+1. **The heavy engines already wired up** (EasyOCR, Docling, granite-docling, Florence-2): do they run well there,
+   how fast, how much memory, and does the cross-check get better with them in?
+2. **The phase-2 engines not written yet** (MinerU, PaddleOCR-VL, PP-StructureV3): they need 8 to 16 GB, so they
+   were left for this PC. Install, wire up and score the ones whose licenses allow it.
+3. **Which engines stay**, with what defaults, and the registry's numbers made true from measurements.
+
+## The user's rules (they hold here too)
+
+- **No job or personal data in the repository**, ever: not in code, comments, tests, docs or commit messages, and
+  not their name or email. Examples are made up ("Elm Street Drainage", "RFI 12", "MH-3", "STA 12+50", John Smith,
+  Robin Lee). If work PDFs are used for testing, they, their right answers and their readings stay in a local folder
+  outside every repository, and every fix they show gets a made-up test. Before each commit, read the whole diff for
+  anything that came from a document (names, numbers, places, file names).
+- **Nothing cloud.** Every engine runs on the computer. No model bigger than a 96 GB CPU-only PC can run.
+- **Licenses:** nothing whose code or model license needs paying for company use. Marker and Surya are out for that
+  reason; olmOCR (7B, needs a strong card) and TurboOCR (NVIDIA + Linux) are out for hardware. Check each new engine's
+  code *and* model-weights license before installing it, and tell the user what it is.
+- **Downloads are the user's choice:** say what, where from and about how big, and install only after a yes. That
+  includes models fetched on first use (below).
+- **A PDF is only ever read.** The plug-in copies it into a temporary work folder; the output folder may not be the
+  PDF's folder. At work, PDFs on a network share are copied to the local disk first; outputs, benches and caches stay
+  on the local disk (Project Analyzer refuses writes to network drives altogether).
+- **It's a company computer:** install only into the plug-in's own folder (its `.venv`s, `tools\`, `models\`); change
+  no system settings. Tesseract's installer asks Windows for permission: if that's refused, leave it, since the other
+  OCR families still vote.
+- **Commits:** run the tests first, commit locally, **no AI attribution lines** (no Co-Authored-By). The user pushes
+  with GitHub Desktop. The repository is private and stays private.
+- **Plain words** with the user: what it does and what it found, not jargon.
+
+## Where things stand
+
+23 engines in 18 families (README, "Engines"). The ones this day is about, as the registry has them
+(`src/pdf_crosscheck/engines/__init__.py`; `seconds_per_page` is measured on the 7 GB, 12-thread laptop):
+
+| Engine | Kind | Needs free | s/page (laptop) | Notes |
+|---|---|---|---|---|
+| EasyOCR | OCR | 1.5 GB | 15 | PyTorch, `.venv-torch` |
+| Docling | text layer, layout, TableFormer tables | 2.5 GB | 8 | its tables join the comparison; on a scan only its tables count |
+| granite-docling (258M) | reads the page picture whole | 4 GB | 300 | **off by default** (`on_by_default=False`): used only when named |
+| Florence-2 (base) | a sentence about each picture | 1.2 GB | 10 | reads only pages with pictures |
+| docTR (OnnxTR) | OCR | 1.6 GB | 6 | light, but ran out of memory twice on the laptop ("bad allocation") |
+
+What happened on the laptop, over 22 saved readings:
+- **granite-docling** never ran in a bench, always for lack of free memory. When it was first wired up it took over
+  5 minutes a page.
+- **docTR** failed twice for memory.
+- **Tabula** failed once on a soft hyphen in a table; fixed in `e2f37ff`.
+- **Florence-2** ran 6 times, because it only reads PDFs that have pictures.
+- Everything else ran every time.
+
+How the plug-in sizes itself to a computer (`plan.py`):
+- Light engines run side by side while there's memory. A heavy one (`heavy=True`, the PyTorch models) runs alone with
+  every core.
+- An engine that needs more memory than the computer has is left out.
+- `per_page_here` *guesses* the speed on a bigger computer: threaded and heavy engines get faster by 12 / cores above
+  12 cores, so granite-docling estimates about 4 minutes a page on 16 threads. That guess has never been checked;
+  measure it.
+- **Engines to use** in Project Analyzer's window is a tick box per engine (`engines --names`). The AI models are
+  marked `*`. **Check this computer** (`engines --suggest`) leaves out an AI model that needs more memory free than
+  there is now, and any engine slower than `SLOW_SECONDS` = 60 s a page here.
+
+Commands (all with the plug-in's own Python, `.venv\Scripts\python -m pdf_crosscheck ...`):
+
+```
+machine                         memory, free memory, cores, graphics card
+engines                         what's installed and ready, by family
+read FILE --plan                the plan and time estimate only
+read FILE --engines a,b --pages 1-2 --again --out FOLDER
+bench FOLDER [--engines a,b] [--verbose]     read and score every PDF that has NAME.truth.txt beside it
+install / install --yes         what's missing (with sizes) / install it
+```
+
+`bench --engines` was added with this file: a reading leaves granite-docling out unless it's named, so scoring it
+needs the full list with it added. Each engine's time is in the review file's engine table (`NAME.review.md`) and in
+`NAME.json` under `engines.<name>.seconds`. Readings are kept per computer in
+`%LOCALAPPDATA%\pdf-crosscheck-plugin\cache`, so the first bench there reads everything fresh, and later ones score
+from the cache in minutes. A Claude desktop session sees a private copy of AppData, so its cache isn't the one a
+double-clicked window uses.
+
+## Setting up the big PC
+
+1. **The code:** clone `pdf-crosscheck-plugin` with GitHub Desktop into `Documents\GitHub` (and Project Analyzer
+   beside it if the user wants the window). Python 3.12 must be on the PC; Node.js LTS only for LiteParse and pdf2md.
+2. **The plug-in's own Python**, by hand the first time (README, "Installing"):
+   `python -m venv .venv`, then `.venv\Scripts\python -m pip install -r requirements\engines.txt -e .`
+3. **The rest:** `.venv\Scripts\python -m pdf_crosscheck install` lists what's missing with sizes (about 4 GB when
+   everything is: PyTorch CPU builds, Poppler, Java 21, the Node engines, Tesseract). Show the user, and run
+   `install --yes` on their yes.
+4. **Models on first use:** Docling's into `models\docling` (about 0.8 GB, plus 0.5 GB for granite-docling); EasyOCR's
+   and Florence-2's from Hugging Face. Tell the user before the first reading that triggers them.
+5. **Check it:** `machine` should show about 96 GB and 16 logical cores, and `engines` should show every engine ready
+   (PdfCraft's two only if ArtCraft's PdfCraft is installed there). Then run the tests:
+   `.venv\Scripts\python -m unittest discover -s tests -t tests` (89 tests, about 7 minutes on the laptop).
+
+## The bench files
+
+Two folders that live outside Git, about 13 MB together. The user brings them over (USB stick or OneDrive) to the
+same places under `Documents\PDF Crosscheck\`:
+
+- **`Bench`**: six real PDFs, test1 to test6a, 34 pages. They are book and handbook pages (a dictionary scan with a
+  hidden OCR layer, two textbooks with a text layer, a book scanned in two-page spreads, a scanned handbook with
+  tables and equations), each with its right answer typed from the page. Not job documents, and never committed.
+- **`Bench Made`**: 12 made-up copies of a 3-page memo, 36 pages: clean, good scan, tilted, JPEG at quality 20 and 8,
+  100 dpi, G4 fax, faded photocopy, sideways, phone photo, a PdfCraft-made PDF and one with a PdfCraft OCR layer.
+  `tests/makebench.py` remakes it, but the two PdfCraft copies need PdfCraft, so copying is simpler.
+
+Baseline on the laptop, 2026-11-16, every engine but granite-docling. Right words = share of the right answer's
+words in the Markdown, in order. "Wrong, unmarked, important" must stay 0.
+
+| PDF | right words | best engine alone | wrong, marked | wrong, unmarked | of them important | marks |
+|---|---|---|---|---|---|---|
+| born | 99.5% | 86.7% pypdfium2 | 0 | 0 | 0 | 1 |
+| fax-g4 | 86.0% | 85.0% rapidocr | 13 | 4 | 1 | 34 |
+| jpeg-q20 | 83.7% | 83.2% rapidocr | 18 | 2 | 1 | 55 |
+| jpeg-q8 | 76.7% | 81.9% rapidocr | 40 | 1 | 1 | 62 |
+| low-100dpi | 79.2% | 83.2% rapidocr | 80 | 1 | 0 | 60 |
+| ocr-layer | 84.0% | 83.2% rapidocr | 19 | 2 | 1 | 53 |
+| pdfcraft-made | 92.0% | 84.7% rapidocr | 14 | 5 | 3 | 51 |
+| phone-photo | 92.5% | 83.2% rapidocr | 18 | 5 | 4 | 47 |
+| photocopy | 77.9% | 74.7% tesseract | 78 | 0 | 0 | 67 |
+| scan-200-tilt | 84.5% | 83.7% onnxtr | 18 | 2 | 1 | 37 |
+| scan-300-q90 | 94.0% | 84.2% rapidocr | 14 | 3 | 0 | 39 |
+| sideways | 85.9% | 27.1% rapidocr | 11 | 5 | 1 | 37 |
+| test1 | 98.1% | 90.5% windows-ocr | 2 | 0 | 0 | 16 |
+| test2a | 96.4% | 92.7% tesseract | 24 | 0 | 0 | 62 |
+| test3 | 98.5% | 97.7% liteparse | 0 | 4 | 4 | 13 |
+| test4 | 97.8% | 97.8% liteparse | 2 | 0 | 0 | 6 |
+| test5 | 99.5% | 96.3% windows-ocr | 19 | 7 | 0 | 130 |
+| test6a | 94.1% | 89.4% tesseract | 62 | 2 | 1 | 75 |
+
+What these numbers say:
+- **Where the vote loses to one engine:** jpeg-q8 and low-100dpi, where RapidOCR alone does better.
+- **Where it misses wrong important words:** "of them important" isn't 0 on ten PDFs. Most are the shapes every OCR
+  engine misreads alike (README, "Known limits"), which nothing contradicts. So a heavy engine that reads them
+  differently (Docling, granite-docling, PaddleOCR-VL) is exactly what could mark them.
+- **What to compare on the big PC:** watch whether those two columns move.
+
+Use `--verbose` to see the unmarked words.
+
+## The day, step by step
+
+Warn the user before anything long: a heavy engine takes every core while it reads.
+
+1. **Set up and test** (above).
+2. **Bench as is:** `bench "...\Bench Made"`, then `bench "...\Bench"`, with the default engines. Compare with the
+   baseline: the AI models now get the memory they lacked. Note each engine's seconds a page from the JSON, and its
+   peak memory (Task Manager, or the `limits.py` cap if one is hit).
+3. **granite-docling, carefully:** time one page first:
+   `read "...\Bench Made\photocopy.pdf" --pages 1 --engines granite-docling --again`. At about 4 minutes a page,
+   all 70 bench pages take about 4 to 5 hours, so run it on a few scans first (the Bench Made scans, test1). Then
+   bench with the default list plus granite-docling: `bench FOLDER --engines <every name in engines' list>`. Say
+   whether its vote helped (right words, marks) or only cost time.
+4. **Check the plan's guesses:** compare `read FILE --plan`'s estimate with the real times. If the core scaling in
+   `plan.per_page_here` is wrong, fix the formula rather than writing big-PC numbers into the registry:
+   `seconds_per_page` stays the laptop's, so the estimate stays right on both computers. Fix `min_free_gb` if an
+   engine's real peak is far from it. Check what **Check this computer** ticks there.
+5. **Phase 2, the new engines**, one at a time, each only after the user's yes on its license, download and size:
+   - **PaddleOCR-VL** (a 0.9B document model) and **PP-StructureV3** (PaddleOCR's layout and table pipeline): they
+     need PaddlePaddle, whose pinned packages may clash with PyTorch's, so give them a Python of their own
+     (`.venv-paddle`, like `.venv-torch`) and a `requirements/paddle.txt`.
+   - **MinerU** (its pipeline, and its 1.2B model): check the license first; it has changed between versions.
+
+   How an engine is added: see "Adding an engine" below.
+6. **Decide with the user** which engines stay on by default. Anything slower than a minute a page goes
+   `on_by_default=False`, as granite-docling does. Write the numbers into the README's engine table and the
+   CHANGELOG (generic words only).
+7. **Before leaving:** run the tests, commit locally, and add a short "Results" section at the end of this file
+   (numbers and decisions, nothing from any document) so the next session at home starts from them. The user pushes.
+
+## Adding an engine
+
+- **A module** in `src/pdf_crosscheck/engines/` with `read_<name>(pdf, pages, work, infos) -> list[PageReading]` and
+  `available_<name>() -> (ok, version or why not)`. Report words with boxes in top-left PDF points (`model.py`). Read
+  only the copy you're given, and write scratch files only into `work`.
+- **A registry entry** in `engines/__init__.py`: its own family unless it's built on an engine already there; its kind
+  and weights; `min_free_gb` from its measured peak; `seconds_per_page` as on the laptop (estimate from the big PC's
+  time × cores / 12 if it can't run on the laptop at all); `heavy=True` for a model; `python=` its venv;
+  `on_by_default=False` if it takes minutes a page. Add it to `STRUCTURE_*` / `SCAN_TABLES` only if it should give a
+  page its structure.
+- **Install:** a `Part` in `install.py` (what, where from, size) and its requirements file; models into `models\<name>`
+  as plain files (the Hugging Face cache needs symbolic links an ordinary account can't make).
+- **The window:** nothing to do; `engines --names` lists it, and `cli._tick_label` names it (add a `KIND_WORDS`
+  entry for a new kind).
+- **A test** on a made-up PDF (`tests/makepdf.py`), skipped when the engine isn't installed, so the laptop's suite
+  still passes.
+- **Kept readings** are keyed by each engine's version and its reading code's fingerprint, so a changed engine reads
+  again by itself.
+
+## If work PDFs are used
+
+Only if the user asks. Copy them into a local folder outside every repository, for example
+`Documents\PDF Crosscheck\Bench Work`, and write each `NAME.truth.txt` by reading the page. Nothing from them goes
+into the repository: fix the general problem, prove it with a made-up test, and read the diff before committing. A
+drawing sheet has no right reading order, so score it for words found, not their order. Project Analyzer's
+`analyze.py pdfs` (a job's scanned pages through this plug-in) is not part of this trial; at work it would read a
+real job, so it waits until the user asks.
+
+## Results
+
+(Filled in at the end of the day.)
