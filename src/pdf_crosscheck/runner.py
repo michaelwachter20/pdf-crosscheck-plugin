@@ -25,7 +25,7 @@ import threading
 from pathlib import Path
 
 from . import machine, pdfinfo
-from .engines import ROOT, Engine
+from .engines import ROOT, Engine, model_env
 from .limits import MemoryCap
 from .model import EngineResult, PageReading
 
@@ -111,7 +111,9 @@ def _one_process(engine: Engine, work: Path, copy: Path, pages: list[int], cap: 
            "PDF_CROSSCHECK_CAP_GB": str(round(cap, 2)),     # an engine may size its own work to it (EasyOCR)
            # The maths libraries set aside working memory for every thread they start: they get the engine's count.
            **{name: str(threads) for name in ("OMP_THREAD_LIMIT", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
-                                                "MKL_NUM_THREADS", "NUMEXPR_MAX_THREADS")}}
+                                                "MKL_NUM_THREADS", "NUMEXPR_MAX_THREADS")},
+           # An AI model is only ever loaded from the plug-in's models folder here: never downloaded by a reading.
+           **model_env(offline=True)}
     command = [str(engine.interpreter()), "-m", "pdf_crosscheck.worker", engine.name, str(copy), str(out), str(work),
                "--pages", ",".join(map(str, pages))]
     with MemoryCap(cap) as job:

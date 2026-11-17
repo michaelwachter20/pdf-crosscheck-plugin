@@ -14,6 +14,11 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   "No engine could read this page." and `read` ended well, so Project Analyzer stored that note as the page's text.
   Now `read` stops with an error before reading (no OCR engine installed), or after (every OCR engine failed on a
   page; the files are still written for a person to see).
+- **Nothing in the user's profile, and a quiet install log.** Hugging Face's own notes (which version of each model
+  was fetched) went to `~\.cache\huggingface`; they now go to `models\.huggingface` (`HF_HOME`). The AI models
+  part's log had progress bars as lines of garbled block characters, an "install hf_xet" suggestion for every file
+  and a PyTorch warning; those are turned off where they start (`model_env`) and filtered if a library prints one
+  anyway. A reading runs Hugging Face offline (`HF_HUB_OFFLINE`), so it can't download a model even by mistake.
 - **A reading never downloads a model.** EasyOCR, docTR, Docling, Florence-2 and granite-docling are ready only once
   their models are in `models\`; until then each shows as missing and is left out, with "Install PDF engines" as why.
 - **The installer downloads the AI models too** (*AI models*, about 2.2 GB): EasyOCR, docTR, Docling, Florence-2 and

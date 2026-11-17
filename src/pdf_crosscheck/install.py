@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import programs
-from .engines import ROOT
+from .engines import ROOT, model_env
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NODE_PACKAGES = ("@llamaindex/liteparse@2.19.0", "@opendocsg/pdf2md@0.4.0")
@@ -117,11 +117,28 @@ def _run(command: list[str], say, cwd: Path | None = None, env: dict | None = No
     last = ""
     for line in process.stdout:
         line = line.rstrip()
-        if line and not line.startswith(("  Downloading", "  Using cached", "Requirement already")):
+        if line and not line.startswith(("  Downloading", "  Using cached", "Requirement already")) \
+                and not _noise(line):
             say("    " + line[:150])
         last = line or last
     if process.wait() != 0:
         raise RuntimeError(f"{Path(command[0]).name} failed: {last[:200]}")
+
+
+def _noise(line: str) -> bool:
+    """A line that says nothing to the person, kept out of the log in case a library prints it anyway: a progress bar
+    ("Fetching 11 files:  73%|###  | 8/11"), a library's suggestion to install its faster downloader, or the source
+    line Python prints under a warning.
+
+    >>> [_noise(t) for t in ("Fetching 11 files:  73%|###  | 8/11 [00:00<00:00]",
+    ...                      "Xet Storage is enabled for this repo, but the 'hf_xet' package is not installed.",
+    ...                      "  w_ih = torch.quantize_per_tensor(", "Successfully installed torch-2.9.0")]
+    [True, True, True, False]
+    """
+    import re
+
+    return bool(re.search(r"\d+%\|.*\|", line) or "Xet Storage is enabled" in line or "hf_xet" in line
+                or re.match(r"\s+\w+ = [\w.]+\($", line))
 
 
 def _base_python() -> str:
@@ -192,8 +209,10 @@ def install(part: Part, say=print) -> None:
               "--accept-package-agreements"], say)
     elif part.key == "models":
         # Each engine module downloads its own, in the Python it runs in (as runner.py starts it), so the files are
-        # the ones a reading looks for.
-        env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+        # the ones a reading looks for. Quietly: no progress bars or library warnings in the log, Hugging Face's own
+        # notes in the plug-in's models folder too (model_env).
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PYTHONWARNINGS": "ignore", "PYTHONIOENCODING": "utf-8",
+               **model_env(offline=False)}
         for module, folder, what in MODEL_MODULES:
             if not _python(folder).is_file():
                 raise RuntimeError(f"{what} needs {folder}: install the light and PyTorch engines first")

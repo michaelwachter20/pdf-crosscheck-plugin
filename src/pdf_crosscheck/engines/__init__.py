@@ -35,6 +35,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]     # the plug-in's folder (src/pdf_crosscheck/engines -> the folder)
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# Hugging Face's own folder (its notes on which version of a model was fetched, its token, its caches): in the
+# plug-in's models folder like the models themselves, never ~\.cache\huggingface in the user's profile.
+HF_HOME = ROOT / "models" / ".huggingface"
+
+
+def model_env(offline: bool) -> dict[str, str]:
+    """Settings for a process that downloads or loads an AI model, read by those libraries when they start:
+    Hugging Face's folder in the plug-in's, no progress bars (in a log they're lines of block characters), no
+    suggestion to install its faster downloader on every file (`hf_xet`), no usage reports. `offline` (a reading)
+    also forbids any download: the models are fetched only by the installer, after the person's yes."""
+    env = {"HF_HOME": str(HF_HOME), "HF_HUB_DISABLE_PROGRESS_BARS": "1", "HF_HUB_DISABLE_XET": "1",
+           "HF_HUB_DISABLE_TELEMETRY": "1", "TQDM_DISABLE": "1"}
+    if offline:
+        env["HF_HUB_OFFLINE"] = "1"
+    return env
 
 
 @dataclass(frozen=True)

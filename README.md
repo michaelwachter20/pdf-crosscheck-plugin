@@ -89,7 +89,8 @@ plain files: the Hugging Face cache would need Windows symbolic links, which an 
 EasyOCR's, docTR's and Florence-2's models go into `models\easyocr`, `models\onnxtr` and `models\florence` the same
 way, not the user's profile, so removing the plug-in's folder removes them too. **Install PDF engines** downloads
 them all (the *AI models* part, about 2.2 GB). A reading never downloads one: until its model is here, an engine
-shows as missing and is left out.
+shows as missing and is left out, and a reading runs Hugging Face's library offline. Hugging Face's own notes go to
+`models\.huggingface` too, so nothing of the plug-in's is in `~\.cache` or anywhere else in the user's profile.
 
 **What a reading does with what's installed.** Set up but with no engines installed, a PDF with a text layer is still
 read (pdfplumber, pdfminer.six, PDFium); a scanned page needs an OCR engine, so `read` stops with an error saying so

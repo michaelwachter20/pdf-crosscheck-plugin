@@ -85,6 +85,20 @@ class InstallTest(unittest.TestCase):
                        torch_engines.FLORENCE_MODELS):
             self.assertEqual(folder.parent, ROOT / "models", folder)
 
+    def test_hugging_face_kept_in_the_plugin_and_quiet(self):
+        """Hugging Face's own notes go to the plug-in's models folder (not ~\\.cache\\huggingface), with no progress
+        bars or downloader advice in a log; a reading is offline, so it can never download a model."""
+        from pdf_crosscheck.engines import HF_HOME, ROOT, model_env
+
+        self.assertEqual(HF_HOME.parent, ROOT / "models")
+        fetching, reading = model_env(offline=False), model_env(offline=True)
+        self.assertEqual(fetching["HF_HOME"], str(HF_HOME))
+        self.assertEqual((fetching["HF_HUB_DISABLE_PROGRESS_BARS"], fetching["HF_HUB_DISABLE_XET"]), ("1", "1"))
+        self.assertNotIn("HF_HUB_OFFLINE", fetching, "the installer may download")
+        self.assertEqual(reading["HF_HUB_OFFLINE"], "1", "a reading may not")
+        self.assertTrue(install._noise("Fetching 11 files:  73%|#######3  | 8/11 [00:00<00:00, 10.33it/s]"))
+        self.assertFalse(install._noise("Successfully installed easyocr-1.7.2"))
+
     def test_listing_downloads_nothing(self):
         said: list[str] = []
         self.assertEqual(install.main(False, say=said.append), 0)
