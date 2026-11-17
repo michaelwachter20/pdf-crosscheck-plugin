@@ -249,7 +249,9 @@ def main(yes: bool, say=print) -> int:
     if not gone:
         return 0
     if not yes:
-        say('\nNothing was downloaded. "Install PDF engines" (or `install --yes`) to install it, tick "Download and install what\'s missing".')
+        # Under 100 characters a line, like the engines page, so it fits the window's results box.
+        say("\nNothing was downloaded: this only checked. To install what's missing, tick \"Download and install\n"
+            "what's missing\" on this page and press Check again (from the command line: install --yes).")
         return 0
     failed = 0
     for part in gone:
