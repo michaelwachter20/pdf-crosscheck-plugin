@@ -129,17 +129,27 @@ def _read_into(pdf: Path, args, stem: str, out: Path) -> int:
         infos = pdfinfo.classify(copy, pages, sorting)
         # A page scanned sideways or upside down is turned upright in the working copy first (pdfinfo.orientation);
         # the copy is then a different PDF, kept apart from the unturned one's readings.
+        # Each page's answer is kept with the readings (runner.kept_turns), so reading the PDF again only asks about
+        # pages it hasn't: a 228-page scanned book spent 5 of its 6 minutes read again here, with every reading kept.
         scanned = [i.page for i in infos if i.kind == "scan"]
-        turns = {}
-        for at, number in enumerate(scanned, 1):
-            STATUS(None, None, f"checking which way up each scanned page is: page {number} ({at} of {len(scanned)})")
-            turns[number] = pdfinfo.orientation(copy, number)
-        turns = {page: degrees for page, degrees in turns.items() if degrees}
+        answers = runner.kept_turns(digest)
+        unchecked = [number for number in scanned if number not in answers]
+
+        def checking(done: int, of: int) -> None:
+            STATUS(None, None, f"checking which way up each scanned page is: {done} of {of}", force=done == 0)
+
+        if unchecked:
+            checking(0, len(unchecked))
+            answers.update(pdfinfo.orientations(copy, unchecked, checking))
+            runner.keep_turns(digest, answers)
+        turns = {number: answers[number] for number in scanned if answers.get(number)}
         if turns:
             STATUS(None, None, f"turning {len(turns)} scanned page{'s' if len(turns) != 1 else ''} upright", force=True)
             pdfinfo.turn_pages(copy, turns)
             digest = runner.turned_digest(digest, turns)
-            infos = pdfinfo.classify(copy, pages, sorting)
+            # Only the turned pages changed: sorting all of them again took a 228-page book 20 s more.
+            again = {i.page: i for i in pdfinfo.classify(copy, sorted(turns), sorting)}
+            infos = [again.get(i.page, i) for i in infos]
             print("Turned upright: " + ", ".join(f"page {p} by {d} degrees" for p, d in sorted(turns.items())) + ".",
                   flush=True)
         pdfinfo.save(infos, work / "pages.json")

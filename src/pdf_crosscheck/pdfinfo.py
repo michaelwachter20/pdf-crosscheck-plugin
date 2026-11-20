@@ -29,6 +29,8 @@ Its pictures are the images on top of the page picture, whatever invisible text 
 from __future__ import annotations
 
 import json
+import os
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -165,6 +167,8 @@ def classify(pdf: Path, pages: list[int] | None = None, progress=None) -> list[P
 
 ORIENTATION_DPI = 200       # the picture Tesseract's orientation detection looks at
 ORIENTATION_SURE = 2.0      # its confidence needed before a page is turned (an upright page of text scores 10 or more)
+ORIENTATION_WORKERS = 8     # most Tesseracts checking pages at once (half the cores, at most this)
+_render_lock = threading.Lock()     # PDFium mustn't be called from two threads at once
 
 
 def orientation(pdf: Path, number: int) -> int:
@@ -183,16 +187,20 @@ def orientation(pdf: Path, number: int) -> int:
         return 0
     with tempfile.TemporaryDirectory(prefix="pdf-crosscheck-osd-") as scratch:
         picture = Path(scratch) / "page.png"
-        doc = pdfium.PdfDocument(str(pdf))
+        with _render_lock:
+            doc = pdfium.PdfDocument(str(pdf))
+            try:
+                page = doc[number - 1]
+                drawn = page.render(scale=ORIENTATION_DPI / 72, grayscale=True).to_pil()
+                page.close()
+            finally:
+                doc.close()
+        drawn.save(picture)
         try:
-            page = doc[number - 1]
-            page.render(scale=ORIENTATION_DPI / 72, grayscale=True).to_pil().save(picture)
-            page.close()
-        finally:
-            doc.close()
-        try:
+            # One thread each: orientations runs several at once.
             said = subprocess.run([str(exe), str(picture), "-", "--psm", "0"], capture_output=True, text=True,
-                                  timeout=120, creationflags=programs.NO_WINDOW)
+                                  timeout=120, creationflags=programs.NO_WINDOW,
+                                  env={**os.environ, "OMP_THREAD_LIMIT": "1"})
         except (OSError, subprocess.TimeoutExpired):
             return 0
     text = said.stdout + said.stderr
@@ -201,6 +209,42 @@ def orientation(pdf: Path, number: int) -> int:
     if not turn or not sure or float(sure.group(1)) < ORIENTATION_SURE:
         return 0
     return int(turn.group(1)) % 360 if int(turn.group(1)) % 90 == 0 else 0
+
+
+def orientations(pdf: Path, pages: list[int], progress=None, workers: int | None = None) -> dict[int, int]:
+    """orientation for each of `pages`, several at a time ({page: degrees}): one after another, a 228-page scanned
+    book took 5 minutes before anything was read. `progress(done, of)` is told as each one is answered."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    workers = workers or max(1, min(ORIENTATION_WORKERS, (os.cpu_count() or 2) // 2))
+    answers = {}
+    with ThreadPoolExecutor(workers) as pool:
+        asked = {pool.submit(orientation, pdf, number): number for number in pages}
+        for done, answer in enumerate(as_completed(asked), 1):
+            answers[asked[answer]] = answer.result()
+            if progress:
+                progress(done, len(pages))
+    return answers
+
+
+def orientation_key() -> str:
+    """What orientation's answers depend on, for keeping them (runner.kept_turns): its settings, and which Tesseract
+    (where it is and when it last changed), so a new Tesseract, or one installed since, looks again.
+
+    >>> len(orientation_key())
+    8
+    """
+    import hashlib
+
+    from . import programs
+
+    exe = programs.find("tesseract")
+    try:
+        changed = os.stat(exe).st_mtime_ns if exe else 0
+    except OSError:
+        changed = 0
+    said = f"{ORIENTATION_DPI}|{ORIENTATION_SURE}|{exe}|{changed}"
+    return hashlib.sha1(said.encode("utf-8")).hexdigest()[:8]
 
 
 def turn_pages(pdf: Path, turns: dict[int, int]) -> None:

@@ -62,6 +62,12 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   and no two of the other readers agree on more than half of what the shorter one found (the same word in the same
   place), the page is now blank, with a note saying how many words were left out and whose they were. Two readers
   agreeing (faint print, a lone page number) still stand.
+- **Which way up each scanned page is, kept too.** Read again with every engine's reading kept, the same 228-page
+  book still took 6 minutes: 5 of them Tesseract checking which way up each scanned page is, one page after another,
+  as on the first reading. Its answers are now kept with the readings (by the PDF's SHA-256, its settings and which
+  Tesseract), so only pages it hasn't seen are checked; those are checked several at once (half the cores, at most
+  8), and after turning only the turned pages are sorted again, not the whole PDF. Read again: 64 s; read the first
+  time, the check takes about half as long.
 - **A PDF with pages turned upright finds what it kept.** Readings are kept by the working copy's SHA-256, taken
   after sideways pages are turned; PDFium writes a new random file ID each time it saves, so a PDF with a sideways
   scan never found its kept readings: read again, or after a stop, it read everything anew (3 hours for a book's AI

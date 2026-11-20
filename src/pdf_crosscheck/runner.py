@@ -64,6 +64,26 @@ def turned_digest(digest: str, turns: dict[int, int]) -> str:
     return hashlib.sha256(said.encode("utf-8")).hexdigest()
 
 
+def turns_file(digest: str) -> Path:
+    return cache_folder() / f"{digest[:24]}-orientation-{pdfinfo.orientation_key()}.json"
+
+
+def kept_turns(digest: str) -> dict[int, int]:
+    """Which way up each scanned page of the PDF with this SHA-256 was found to be ({page: degrees}, 0 for upright),
+    kept by keep_turns: Tesseract looks at each page once, not on every reading of it."""
+    try:
+        said = json.loads(turns_file(digest).read_text(encoding="utf-8"))["pages"]
+        return {int(page): int(degrees) for page, degrees in said.items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def keep_turns(digest: str, answers: dict[int, int]) -> None:
+    path = turns_file(digest)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"pages": {str(p): d for p, d in sorted(answers.items())}}), encoding="utf-8")
+
+
 def prepare(pdf: Path) -> tuple[Path, Path, str]:
     """A new work folder holding a copy of the PDF: (work folder, the copy, the PDF's SHA-256). The original is only
     read, by this copy."""

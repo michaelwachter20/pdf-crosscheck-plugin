@@ -79,9 +79,18 @@ class ReadingTest(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertIn("Turned upright", said)
         kept = sorted(p.name for p in cache.iterdir())
-        code, said = self.read(pdf, "--engines", "tesseract")
+        from unittest import mock
+
+        from pdf_crosscheck import pdfinfo
+
+        asked = []
+        looked = pdfinfo.orientation
+        with mock.patch.object(pdfinfo, "orientation", lambda pdf, number: asked.append(number) or looked(pdf, number)):
+            code, said = self.read(pdf, "--engines", "tesseract")
         self.assertEqual(code, 0, said)
         self.assertEqual(sorted(p.name for p in cache.iterdir()), kept, "nothing new kept: the first reading was used")
+        self.assertEqual(asked, [], "which way up each page is was kept too: Tesseract isn't asked again")
+        self.assertIn("Turned upright", said, "and the kept answer still turns it")
 
     def test_pictures_drawn_side_by_side(self):
         """The pages' pictures for OCR are drawn by several processes at once, each a share of the pages."""
