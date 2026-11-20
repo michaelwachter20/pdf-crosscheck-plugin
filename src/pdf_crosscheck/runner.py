@@ -26,6 +26,7 @@ from pathlib import Path
 
 from . import machine, pdfinfo
 from .engines import ROOT, Engine, model_env
+from .places import LIGHT, python_in
 from .limits import MemoryCap
 from .model import EngineResult, PageReading
 
@@ -137,15 +138,15 @@ def _one_process(engine: Engine, work: Path, copy: Path, pages: list[int], cap: 
 
 def _render_first(engine: Engine, copy: Path, work: Path, pages: list[int]) -> None:
     """OCR engines share the page pictures; when several start at once, the first draws them and the others wait,
-    so no two processes write the same picture. They're drawn in the plug-in's own Python (.venv), whatever Python
-    started the reading, so a scan is straightened the same way every time (that Python has `deskew`)."""
+    so no two processes write the same picture. They're drawn in the light engines' Python (.venv-engines), whatever
+    Python started the reading, so a scan is straightened the same way every time (that Python has `deskew`)."""
     if engine.kind not in ("ocr", "table", "describe"):
         return
     with _pages_lock:
         missing = [n for n in pages if not (work / "pages" / f"p{n:04d}.png").is_file()]
         if not missing:
             return
-        python = ROOT / ".venv" / "Scripts" / "python.exe"
+        python = python_in(LIGHT)
         if not python.is_file():
             from .engines import render
 

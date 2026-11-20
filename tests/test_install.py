@@ -22,7 +22,7 @@ class InstallTest(unittest.TestCase):
         for module, folder, _what in install.MODEL_MODULES:
             found = importlib.import_module(f"pdf_crosscheck.engines.{module}")
             self.assertTrue(callable(found.fetch_models) and callable(found.models_here), module)
-            self.assertIn(folder, (".venv", ".venv-torch"))
+            self.assertIn(folder, (".venv-engines", ".venv-torch"))
 
     def test_an_engine_without_its_model_is_not_ready(self):
         """A reading never downloads a model by itself: an AI engine whose model isn't in the plug-in's folder says so
@@ -113,19 +113,19 @@ class InstallTest(unittest.TestCase):
             engines._checked.clear()
             engines._checked.update(saved)
 
-    def test_models_stay_in_the_plugins_folder(self):
-        from pdf_crosscheck.engines import ROOT, docling_engines, more_ocr, torch_engines
+    def test_models_stay_in_the_engines_folder(self):
+        from pdf_crosscheck.engines import HOME, docling_engines, more_ocr, torch_engines
 
         for folder in (docling_engines.MODELS, more_ocr.ONNXTR_MODELS, torch_engines.EASYOCR_MODELS,
                        torch_engines.FLORENCE_MODELS):
-            self.assertEqual(folder.parent, ROOT / "models", folder)
+            self.assertEqual(folder.parent, HOME / "models", folder)
 
-    def test_hugging_face_kept_in_the_plugin_and_quiet(self):
-        """Hugging Face's own notes go to the plug-in's models folder (not ~\\.cache\\huggingface), with no progress
+    def test_hugging_face_kept_in_the_engines_folder_and_quiet(self):
+        """Hugging Face's own notes go to the engines' models folder (not ~\\.cache\\huggingface), with no progress
         bars or downloader advice in a log; a reading is offline, so it can never download a model."""
-        from pdf_crosscheck.engines import HF_HOME, ROOT, model_env
+        from pdf_crosscheck.engines import HF_HOME, HOME, model_env
 
-        self.assertEqual(HF_HOME.parent, ROOT / "models")
+        self.assertEqual(HF_HOME.parent, HOME / "models")
         fetching, reading = model_env(offline=False), model_env(offline=True)
         self.assertEqual(fetching["HF_HOME"], str(HF_HOME))
         self.assertEqual((fetching["HF_HUB_DISABLE_PROGRESS_BARS"], fetching["HF_HUB_DISABLE_XET"]), ("1", "1"))
@@ -149,10 +149,137 @@ class InstallTest(unittest.TestCase):
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as z:
             z.writestr("../outside.txt", "no")
-        with tempfile.TemporaryDirectory() as home:
+        import os
+        from unittest import mock
+
+        # The engines folder a temporary one too: _unzip unpacks in the engines folder's .install\temp.
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"PDF_CROSSCHECK_HOME": home}):
             with self.assertRaises(RuntimeError):
                 install._unzip(data.getvalue(), Path(home) / "tools")
             self.assertFalse((Path(home) / "outside.txt").exists())
+
+    def test_engines_built_with_a_python_their_packages_have(self):
+        """On a computer whose newest Python is 3.15 (onnxruntime and scikit-image had no packages for it, so the light
+        and PyTorch engines couldn't install), the engines' Pythons are made from 3.12, found with the py launcher;
+        with no such Python the installer says what to install instead of failing half way through pip."""
+        from unittest import mock
+
+        from pdf_crosscheck import places
+
+        listed = " -V:3.15 *        C:\\Python315\\python.exe\n -V:3.12          F:\\Tools\\Python312\\python.exe\n"
+        found = places.parse_launcher(listed)
+        self.assertEqual(found[(3, 12)], Path(r"F:\Tools\Python312\python.exe"))
+        import os
+
+        with mock.patch.dict(os.environ, {}):
+            os.environ.pop("PDF_CROSSCHECK_PYTHON", None)
+            with mock.patch.object(places, "_running", return_value=((3, 15), Path(r"C:\Python315\python.exe"))), \
+                    mock.patch.object(places, "_launcher_pythons", return_value=found), \
+                    mock.patch.object(Path, "is_file", return_value=True):
+                self.assertEqual(places.engine_python(), Path(r"F:\Tools\Python312\python.exe"))
+            with mock.patch.object(places, "_running", return_value=((3, 12), Path(r"F:\Tools\Python312\python.exe"))):
+                self.assertEqual(places.engine_python(), Path(r"F:\Tools\Python312\python.exe"), "3.12 runs: it's used")
+            with mock.patch.object(places, "_running", return_value=((3, 15), Path(r"C:\Python315\python.exe"))), \
+                    mock.patch.object(places, "_launcher_pythons", return_value={(3, 15): Path(r"C:\Python315\python.exe")}):
+                with self.assertRaises(RuntimeError) as said:
+                    places.engine_python()
+                self.assertIn("Python 3.12", str(said.exception))
+                self.assertIn("3.15", str(said.exception))
+
+    def test_a_python_of_the_wrong_version_is_made_again(self):
+        """An engines' Python left from before, made with 3.15, counts as missing (so Install makes it again), and its
+        version is read from its pyvenv.cfg."""
+        import os
+        import tempfile
+        from unittest import mock
+
+        from pdf_crosscheck import places
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"PDF_CROSSCHECK_HOME": home}):
+            venv = Path(home) / places.LIGHT
+            venv.mkdir()
+            (venv / "pyvenv.cfg").write_text("home = C:\\Python315\nversion = 3.15.0\n", encoding="utf-8")
+            self.assertEqual(places.venv_version(venv), (3, 15))
+            self.assertFalse(install._right_version(places.LIGHT))
+            light = next(p for p in install.PARTS if p.key == "python")
+            self.assertFalse(install.is_here(light))
+            (venv / "pyvenv.cfg").write_text("home = F:\\Tools\\Python312\nversion = 3.12.10\n", encoding="utf-8")
+            self.assertTrue(install._right_version(places.LIGHT))
+
+    def test_the_engines_folder_can_be_chosen_and_is_remembered(self):
+        """`install --to FOLDER`: the engines go there from now on, remembered outside the plug-in's folder (an update
+        replaces that). A new or empty folder is used as it is; one with other files in it gets a folder of its own
+        inside; the plug-in's own folder's insides and network folders are refused."""
+        import os
+        import tempfile
+        from unittest import mock
+
+        from pdf_crosscheck import places
+
+        with tempfile.TemporaryDirectory() as profile, tempfile.TemporaryDirectory() as drive, \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": profile}):
+            os.environ.pop("PDF_CROSSCHECK_HOME", None)
+            self.assertEqual(places.engines_home(), places.ROOT, "nothing chosen: the plug-in's own folder")
+            new = Path(drive) / "PDF engines"
+            self.assertEqual(places.choose_home(new), new)
+            self.assertEqual(places.engines_home(), new, "remembered")
+            self.assertTrue((new / places.MARKER).is_file())
+            self.assertEqual(places.choose_home(new), new, "chosen again: used as it is")
+            (Path(drive) / "my notes.txt").write_text("mine", encoding="utf-8")
+            self.assertEqual(places.choose_home(Path(drive)), Path(drive) / places.SUBFOLDER,
+                             "a folder with the person's files gets one of its own inside")
+            self.assertEqual(places.python_in(places.TORCH),
+                             Path(drive) / places.SUBFOLDER / ".venv-torch" / "Scripts" / "python.exe")
+            for refused in (places.ROOT / "src", Path(r"\\server\share\engines"), Path("relative\\engines")):
+                with self.assertRaises(ValueError, msg=str(refused)):
+                    places.choose_home(refused)
+            self.assertEqual(places.engines_home(), Path(drive) / places.SUBFOLDER, "a refusal changes nothing")
+            self.assertEqual(places.choose_home(places.ROOT), places.ROOT, "back to the plug-in's own folder")
+            self.assertFalse((places.ROOT / places.MARKER).exists())
+
+    def test_downloads_wait_in_the_engines_folder_not_on_c(self):
+        """pip's cache, npm's cache and the temporary folder a download unpacks in are in the engines folder: with the
+        engines on D:, a full install had still put gigabytes on C: (%LOCALAPPDATA%\\pip\\cache and %TEMP%)."""
+        import os
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"PDF_CROSSCHECK_HOME": home}):
+            env = install.install_env({"PATH": "x"})
+            for key in ("PIP_CACHE_DIR", "npm_config_cache", "TEMP", "TMP"):
+                self.assertTrue(Path(env[key]).is_relative_to(Path(home)), key)
+                self.assertTrue(Path(env[key]).is_dir(), key)
+            self.assertEqual(env["PATH"], "x", "the rest of the environment is kept")
+
+    def test_xpdfs_pdftotext_is_not_taken_for_poppler(self):
+        """Git for Windows puts xpdf's pdftotext on PATH; it has no -bbox-layout, so the Poppler engine failed on
+        every PDF and the installer, finding "Poppler", never fetched it. Only Poppler's counts."""
+        import tempfile
+        from unittest import mock
+
+        from pdf_crosscheck import programs
+
+        with tempfile.TemporaryDirectory() as folder:
+            xpdf = Path(folder) / "pdftotext.exe"
+            xpdf.write_bytes(b"")
+            said = mock.Mock(stdout="", stderr="pdftotext version 4.06 [www.xpdfreader.com]\n")
+            with mock.patch.dict("os.environ", {"PDF_CROSSCHECK_TOOLS": str(Path(folder) / "none")}), \
+                    mock.patch.object(programs.shutil, "which", return_value=str(xpdf)), \
+                    mock.patch.object(programs, "_roots", return_value=[]), \
+                    mock.patch.object(programs.subprocess, "run", return_value=said), \
+                    mock.patch.dict(programs._checked, {}, clear=True):
+                self.assertIsNone(programs.find("pdftotext"))
+                said.stderr = "pdftotext version 26.09.0\nCopyright 2005-2026 The Poppler Developers\n"
+                programs._checked.clear()
+                self.assertEqual(programs.find("pdftotext"), xpdf)
+
+    def test_install_page_has_the_folder_box(self):
+        import json
+
+        manifest = json.loads((places_root() / "plugin.json").read_text(encoding="utf-8"))
+        page = next(p for p in manifest["pages"] if p["command"] == "install")
+        box = next(f for f in page["fields"] if f.get("option") == "--to")
+        self.assertEqual(box["kind"], "folder")
 
     def test_engines_page_reads_as_a_report(self):
         said = io.StringIO()
@@ -163,6 +290,12 @@ class InstallTest(unittest.TestCase):
                         "FIND TABLES", "PICTURES AND LAYOUT"):
             self.assertIn(heading, text)
         self.assertTrue(all(len(line) <= 100 for line in text.splitlines()), "it fits the window's results box")
+
+
+def places_root() -> Path:
+    from pdf_crosscheck import places
+
+    return places.ROOT
 
 
 if __name__ == "__main__":

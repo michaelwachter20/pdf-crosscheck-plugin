@@ -1,4 +1,4 @@
-"""The engines that need PyTorch, run in the plug-in's second Python (.venv-torch), CPU only:
+"""The engines that need PyTorch, run in the engines' second Python (.venv-torch), CPU only:
 
 - **EasyOCR**: a detection model (CRAFT) and a recognition model, its own family. Lines, split into words.
 - **Florence-2** (base, 0.23 billion parameters; MIT): writes a sentence describing each picture on a page. It runs
@@ -6,9 +6,9 @@
   with the weights converted for it (florence-community/Florence-2-base), so no code is downloaded with the model:
   only its weights.
 
-Both are told how many cores they may use (PDF_CROSSCHECK_THREADS, from plan.py). Their models go into the plug-in's
-own `models\\easyocr` and `models\\florence` folders (not Git), like Docling's, so nothing lands in the user's profile
-and removing the plug-in's folder removes them. The installer's "AI models" part downloads them (fetch_models); a
+Both are told how many cores they may use (PDF_CROSSCHECK_THREADS, from plan.py). Their models go into the engines
+folder's `models\\easyocr` and `models\\florence` (not Git), like Docling's, so nothing lands in the user's profile
+and removing the engines folder removes them. The installer's "AI models" part downloads them (fetch_models); a
 reading never does: until they're here, each engine says it isn't ready (available_*) and is left out.
 """
 
@@ -18,26 +18,27 @@ import os
 from pathlib import Path
 
 from ..model import PageReading, words_from_line
+from . import MODELS as ENGINE_MODELS
 from . import render
 
 FLORENCE = "florence-community/Florence-2-base"
 # EasyOCR's models and its (unused) custom-network folder: without both, it makes ~\.EasyOCR in the user's profile.
-EASYOCR_MODELS = Path(__file__).resolve().parents[3] / "models" / "easyocr"
+EASYOCR_MODELS = ENGINE_MODELS / "easyocr"
 EASYOCR_FILES = ("craft_mlt_25k.pth", "english_g2.pth")   # its text finder and its English reader
 # Florence-2's weights as plain files: Hugging Face's own cache would need Windows symbolic links (as for Docling).
-FLORENCE_MODELS = Path(__file__).resolve().parents[3] / "models" / "florence"
+FLORENCE_MODELS = ENGINE_MODELS / "florence"
 FLORENCE_FILES = ["*.json", "*.safetensors", "*.txt", "*.model"]   # weights, settings and tokenizer; not other formats
 _DONE = ".downloaded"                                                  # written once a download has finished
 
 
 def models_here() -> bool:
-    """EasyOCR's and Florence-2's models are in the plug-in's models folder (what the installer looks for)."""
+    """EasyOCR's and Florence-2's models are in the engines' models folder (what the installer looks for)."""
     return (all((EASYOCR_MODELS / "model" / name).is_file() for name in EASYOCR_FILES)
             and (FLORENCE_MODELS / _DONE).is_file())
 
 
 def fetch_models() -> None:
-    """Download EasyOCR's and Florence-2's models into the plug-in's models folder, skipping what's already there.
+    """Download EasyOCR's and Florence-2's models into the engines' models folder, skipping what's already there.
     Run by the installer, in this Python (.venv-torch)."""
     _easyocr_reader()
     _florence_folder()
@@ -78,7 +79,7 @@ NOT_DOWNLOADED = "its model isn't downloaded yet: Install PDF engines (the AI mo
 
 
 def available_easyocr() -> tuple[bool, str]:
-    """Ready only with its models in the plug-in's folder: a reading never downloads one on its own (downloads are the
+    """Ready only with its models in the engines folder: a reading never downloads one on its own (downloads are the
     person's choice, asked by the installer)."""
     import easyocr
 

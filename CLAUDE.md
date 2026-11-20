@@ -24,7 +24,8 @@ the heavy engines' trial, where it stands and the user's rules for it.
 | `src/pdf_crosscheck/engines/` | One module per kind of reader; `__init__.py` is the registry (family, kind, weight, memory) |
 | `src/pdf_crosscheck/plan.py`, `machine.py` | Sizing a reading to the computer and the PDF: which engines, how many at once, the estimate |
 | `src/pdf_crosscheck/runner.py`, `worker.py`, `limits.py` | Running each engine in its own process (and Python) with a memory cap, the cache |
-| `requirements/engines.txt`, `requirements/torch.txt`, `tools/`, `models/` | The engines' packages for `.venv` and `.venv-torch`; programs unpacked in `tools/` and Docling's models in `models/` (neither in Git) |
+| `src/pdf_crosscheck/places.py` | The engines folder (the plug-in's own, or one chosen with `install --to`) and the Python the engines' Pythons are built from (3.12/3.13, found with `py` when the window runs a newer one) |
+| `requirements/engines.txt`, `requirements/torch.txt`, `tools/`, `models/` | The engines' packages for `.venv-engines` and `.venv-torch`; programs unpacked in `tools/` and the AI models in `models/`, all in the engines folder (never in Git). The plug-in's own `.venv` only runs the commands |
 | `src/pdf_crosscheck/tokens.py` | Normalizing words for comparing; which words are important (numbers, stations, "not") |
 | `src/pdf_crosscheck/align.py` | Lining readings up and voting |
 | `src/pdf_crosscheck/compose.py`, `markdown.py` | The document, and the files written |

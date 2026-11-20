@@ -5,7 +5,7 @@ Its JSON gives elements (headings, paragraphs, list items, table cells), each wi
 covers all its lines, so its words get no box of their own: they're compared in OpenDataLoader's reading order,
 which already follows columns (align.py lets a reader without positions agree in its own order).
 
-It runs on the Java runtime in the plug-in's tools folder.
+It runs on the Java runtime in the engines' tools folder.
 """
 
 from __future__ import annotations

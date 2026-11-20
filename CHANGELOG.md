@@ -6,6 +6,27 @@ From a night of scoring six real PDFs against right answers written from their p
 with a hidden OCR layer, two technical textbooks with a text layer, a book scanned in two-page spreads, a scanned
 handbook with tables and equations): `bench` scores a folder of PDFs with their right answers.
 
+- **The engines install on a computer whose newest Python is 3.15.** The engines' Pythons were made from the one
+  running the window, so on 3.15 Install PDF engines failed: onnxruntime (docTR, RapidOCR) had no packages for it,
+  scikit-image (EasyOCR) tried to build from source and failed, and the AI models then had nothing to run in. The
+  engines now have Pythons of their own, `.venv-engines` and `.venv-torch`, built from a Python their packages are
+  published for (3.12, then 3.13: the running one if it is, else found with the `py` launcher; with none, it says to
+  install 3.12 from python.org). One left from before, made with another version, is made again. The plug-in's own
+  `.venv` (made by Project Analyzer) now only runs the commands and the text-layer readers.
+- **Choose where the engines go.** Install PDF engines has a **Where the engines go** folder box (`install --to
+  FOLDER`): their Pythons, `tools\` and `models\` go there from then on, remembered in
+  `%LOCALAPPDATA%\PDF Crosscheck\engines-folder.txt`, outside the plug-in's folder, which an update of the plug-in
+  replaces (so engines kept elsewhere aren't downloaded again). A folder that already holds other files gets a
+  `PDF Crosscheck engines` folder inside it; a folder inside the plug-in's or on the network is refused. The engines
+  page and the install list say which folder is in use.
+- **Downloads stay off C:.** pip kept every download in `%LOCALAPPDATA%\pip\cache` and unpacked in `%TEMP%`, so with
+  the engines on another drive a full install still put gigabytes on C:. pip's cache, npm's cache and the temporary
+  folder are now the engines folder's `.install`, emptied once everything is in (kept after a failure, so trying
+  again doesn't download it all again). The install's lines also reach the window again after `--to`: the fresh
+  process it starts wrote to a hidden console.
+- **xpdf's pdftotext isn't taken for Poppler's.** Git for Windows puts xpdf's `pdftotext` on PATH; it has no
+  `-bbox-layout`, so the Poppler engine failed on every PDF (exit 99) and the installer, finding "Poppler", never
+  fetched it. Only a `pdftotext -v` that says Poppler counts.
 - **A tool of its own for the PDFs you choose.** Project Analyzer no longer reads a job's scanned pages through the
   plug-in (its `pdf_reader` capability is gone): its page **Read PDFs thoroughly** takes one or several PDFs (a field
   of kind `files`; Browse picks several at once) and writes a Markdown copy of each. `read A.pdf B.pdf ...` reads them

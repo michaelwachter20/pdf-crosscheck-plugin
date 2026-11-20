@@ -7,6 +7,7 @@
     python -m pdf_crosscheck engines --names     the ones installed that fit this computer, as JSON (a page's ticks)
     python -m pdf_crosscheck engines --suggest   the ones this computer runs well now, as JSON ("Check this computer")
     python -m pdf_crosscheck machine        this computer's memory, cores and graphics card
+    python -m pdf_crosscheck install [--yes] [--to FOLDER]   what's missing; --yes installs it, into FOLDER if named
 
 `read` reads each PDF given, one after another, and writes NAME.md, NAME.review.md and NAME.json for each into the
 output folder (default Documents\\PDF Crosscheck); a second PDF of the same name gets "NAME (2)". The output folder
@@ -249,8 +250,12 @@ def cmd_engines(args) -> int:
     gone = install.missing()
     if gone:
         size = sum(p.size_mb for p in gone)
-        print(f"  Missing         {', '.join(p.title for p in gone)} (about {size / 1000:.1f} GB): "
-              '"Install PDF engines" adds them')
+        import textwrap
+
+        said = (f"{', '.join(p.title for p in gone)} (about {size / 1000:.1f} GB): "
+                '"Install PDF engines" adds them')
+        for number, line in enumerate(textwrap.wrap(said, 80)):
+            print(f"  {'Missing' if number == 0 else '':16}{line}")
     else:
         print("  Missing         nothing")
     for heading, kind in SECTIONS:
@@ -363,8 +368,40 @@ def cmd_pages(args) -> int:
 
 
 def cmd_install(args) -> int:
-    from . import install
+    """`install [--yes] [--to FOLDER]`. With --to, the engines folder is chosen and remembered first (places.py);
+    the engines' folders were worked out when this process started, so a new folder is then listed and installed by
+    a fresh process."""
+    import os
+    import subprocess
 
+    from . import engines, install, places
+
+    if getattr(args, "to", None):
+        before = places.engines_home()
+        try:
+            home = places.choose_home(Path(args.to))
+        except (ValueError, OSError) as error:
+            print(f"The engines folder wasn't changed: {error}.", flush=True)
+            return 1
+        if home.resolve() == before.resolve():
+            print(f"The engines folder stays {home}.\n", flush=True)
+        else:
+            left = [name for name in (places.LIGHT, places.TORCH, "tools", "models") if (before / name).exists()]
+            print(f"The engines folder is now {home}."
+                  + (f" What was installed in {before} ({', '.join(left)}) stays there and isn't used: delete "
+                     "it to free its space." if left else "") + "\n", flush=True)
+        if os.environ.get("PDF_CROSSCHECK_HOME"):
+            print("(PDF_CROSSCHECK_HOME is set, and wins over the folder chosen while it is.)\n", flush=True)
+        if engines.HOME.resolve() != places.engines_home().resolve():
+            command = [sys.executable, "-m", "pdf_crosscheck", "install", *(["--yes"] if args.yes else [])]
+            env = {**os.environ, "PYTHONPATH": str(places.ROOT / "src"), "PYTHONIOENCODING": "utf-8"}
+            # Its lines are passed on here: started without a window, a process left to write to its own output
+            # writes to a hidden console instead, and the window (or a log) saw nothing after the first line.
+            child = subprocess.Popen(command, env=env, creationflags=places.NO_WINDOW, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+            for line in child.stdout:
+                print(line.rstrip("\n"), flush=True)
+            return child.wait()
     return install.main(args.yes, say=lambda line: print(line, flush=True))
 
 
@@ -407,7 +444,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ai", action="store_true", help="also the AI models, as `read --ai`")
     p.set_defaults(run=cmd_bench)
     p = sub.add_parser("install", help="list the engine parts that are missing; --yes installs them")
-    p.add_argument("--yes", action="store_true", help="download and install them (about 4 GB when all are missing)")
+    p.add_argument("--yes", action="store_true", help="download and install them (about 6 GB when all are missing)")
+    p.add_argument("--to", metavar="FOLDER",
+                   help="put the engines in this folder from now on (remembered; default the plug-in's own folder)")
     p.set_defaults(run=cmd_install)
     sub.add_parser("install-missing", help="install the missing parts (the window asks first)").set_defaults(
         run=cmd_install, yes=True)

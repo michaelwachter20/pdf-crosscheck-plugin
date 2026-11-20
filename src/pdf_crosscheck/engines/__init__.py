@@ -17,8 +17,10 @@ start (and its cap, with room to grow, runner.py); `seconds_per_page` is its spe
 the time estimate; `heavy` engines run alone, light ones side by side; `split` engines read one page at a time
 single-threaded, so a long PDF is split between several of their processes, one per core that's free.
 
-**Pythons.** Most engines run in the plug-in's own Python (.venv); the ones that need PyTorch in .venv-torch, so its
-size and pinned packages never touch the others. `python` names that folder ("" = the Python running this).
+**Pythons.** Most engines run in the light engines' Python (.venv-engines); the ones that need PyTorch in .venv-torch,
+so its size and pinned packages never touch the others. Both are in the engines folder (places.py), built with a
+Python their packages are published for. `python` names that folder ("" = the Python running this); until it's
+installed, the engine is asked in the Python running this (where the text-layer readers already are).
 
 Each engine is a function `read_<name>(pdf, pages, work, infos) -> list[PageReading]` in its module, run in a process
 of its own by worker.py, and an `available_<name>() -> (ok, version or why not)`.
@@ -33,16 +35,19 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]     # the plug-in's folder (src/pdf_crosscheck/engines -> the folder)
+from ..places import LIGHT, ROOT, TORCH, engines_home  # noqa: F401 - ROOT: the plug-in's folder, where src is
+
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+HOME = engines_home()                          # the engines folder: their Pythons, tools\ and models\ (places.py)
+MODELS = HOME / "models"
 # Hugging Face's own folder (its notes on which version of a model was fetched, its token, its caches): in the
-# plug-in's models folder like the models themselves, never ~\.cache\huggingface in the user's profile.
-HF_HOME = ROOT / "models" / ".huggingface"
+# engines' models folder like the models themselves, never ~\.cache\huggingface in the user's profile.
+HF_HOME = MODELS / ".huggingface"
 
 
 def model_env(offline: bool) -> dict[str, str]:
     """Settings for a process that downloads or loads an AI model, read by those libraries when they start:
-    Hugging Face's folder in the plug-in's, no progress bars (in a log they're lines of block characters), no
+    Hugging Face's folder in the engines', no progress bars (in a log they're lines of block characters), no
     suggestion to install its faster downloader on every file (`hf_xet`), no usage reports. `offline` (a reading)
     also forbids any download: the models are fetched only by the installer, after the person's yes."""
     env = {"HF_HOME": str(HF_HOME), "HF_HUB_DISABLE_PROGRESS_BARS": "1", "HF_HUB_DISABLE_XET": "1",
@@ -64,7 +69,7 @@ class Engine:
     seconds_per_page: float = 0.2
     heavy: bool = False
     split: bool = False
-    python: str = ".venv"
+    python: str = LIGHT
     frame: str = "crop"                         # where its boxes count from: the crop box, or "sheet" (pdfinfo.py)
     source: str = ""                            # where it comes from, for the "engines" list
     license: str = ""
@@ -80,7 +85,7 @@ class Engine:
     def interpreter(self) -> Path:
         """The Python this engine runs in: its own folder's, else the one running now."""
         if self.python:
-            own = ROOT / self.python / "Scripts" / "python.exe"
+            own = HOME / self.python / "Scripts" / "python.exe"
             if own.is_file():
                 return own
         return Path(sys.executable)
@@ -183,15 +188,15 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
     Engine("rapidocr", "PaddleOCR models (RapidOCR)", "paddle", "ocr", "pdf_crosscheck.engines.more_ocr", OCR,
            min_free_gb=0.8, seconds_per_page=4, source=PY + "; PaddleOCR's models", license="Apache-2.0"),
     Engine("easyocr", "EasyOCR", "easyocr", "ocr", "pdf_crosscheck.engines.torch_engines", OCR_LOOSE,
-           min_free_gb=1.5, seconds_per_page=15, heavy=True, python=".venv-torch",
+           min_free_gb=1.5, seconds_per_page=15, heavy=True, python=TORCH,
            source=PY + " (PyTorch, CPU)", license="Apache-2.0"),
     # --- layout models (phase 2: they come in by themselves where there's memory for them) ------------------------
     Engine("docling", "Docling (layout, TableFormer)", "docling-parse", "text", "pdf_crosscheck.engines.docling_engines",
-           TEXT, min_free_gb=2.5, seconds_per_page=8, heavy=True, python=".venv-torch",
+           TEXT, min_free_gb=2.5, seconds_per_page=8, heavy=True, python=TORCH,
            source=PY + " (PyTorch, CPU); models from Hugging Face", license="MIT"),
     Engine("granite-docling", "granite-docling (258M document model)", "granite", "ocr",
            "pdf_crosscheck.engines.docling_engines", OCR_LOOSE, min_free_gb=4.0, seconds_per_page=300, heavy=True,
-           python=".venv-torch", source="Docling + weights ibm-granite/granite-docling-258M (PyTorch, CPU)",
+           python=TORCH, source="Docling + weights ibm-granite/granite-docling-258M (PyTorch, CPU)",
            license="Apache-2.0", on_by_default=False),   # minutes a page on a CPU: only when it's asked for
     # --- tables ---------------------------------------------------------------------------------------------------
     Engine("camelot", "Camelot (ruled tables)", "camelot", "table", "pdf_crosscheck.engines.tables",
@@ -202,7 +207,7 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
            min_free_gb=0.8, seconds_per_page=4, source=PY + " (OpenCV, with Tesseract)", license="MIT"),
     # --- pictures -------------------------------------------------------------------------------------------------
     Engine("florence", "Florence-2 (describes pictures)", "florence", "describe", "pdf_crosscheck.engines.torch_engines",
-           min_free_gb=1.2, seconds_per_page=10, heavy=True, python=".venv-torch",
+           min_free_gb=1.2, seconds_per_page=10, heavy=True, python=TORCH,
            source="Weights florence-community/Florence-2-base from Hugging Face (PyTorch, CPU)", license="MIT"),
 )}
 

@@ -1,4 +1,4 @@
-"""The engines that run on Node, from the plug-in's tools folder: LiteParse (built on PDFium: the same family as
+"""The engines that run on Node, from the engines' tools folder: LiteParse (built on PDFium: the same family as
 pypdfium2) and pdf2md (built on PDF.js, Mozilla's PDF reader: a family of its own).
 
 They're started as `node <the package's own script>`, never through a .cmd file, so no command shell ever sees the

@@ -1,4 +1,4 @@
-"""Docling (IBM, MIT) in the plug-in's PyTorch Python, CPU only:
+"""Docling (IBM, MIT) in the engines' PyTorch Python, CPU only:
 
 - **docling**: its standard pipeline. The text layer read by its own parser (docling-parse: a family of its own), a
   layout model that finds headings, paragraphs, tables and pictures in reading order, and TableFormer for each
@@ -9,7 +9,7 @@
   page picture and writes the page out whole: an OCR-like reader of its own family, slow on a CPU (tens of seconds a
   page) but small enough for a laptop.
 
-Docling's models are downloaded into the plug-in's own `models\\docling` folder (not Git), as plain files: the
+Docling's models are downloaded into the engines folder's `models\\docling` (not Git), as plain files: the
 Hugging Face cache would make Windows symbolic links, which an ordinary account isn't allowed to make. The
 installer's "AI models" part downloads them all (fetch_models: the layout model, TableFormer, the picture classifier,
 granite-docling's weights); a reading never does: until they're here, the engine says it isn't ready (available_*).
@@ -25,9 +25,10 @@ import os
 from pathlib import Path
 
 from ..model import PageReading, TableGrid, Word
+from . import MODELS as ENGINE_MODELS
 
 
-MODELS = Path(__file__).resolve().parents[3] / "models" / "docling"
+MODELS = ENGINE_MODELS / "docling"
 # Which of Docling's models each engine needs: its standard pipeline, and granite-docling alone.
 STANDARD = dict(with_layout=True, with_tableformer=True, with_picture_classifier=True, with_easyocr=True)
 GRANITE = dict(with_layout=False, with_tableformer=False, with_picture_classifier=False, with_granitedocling=True)
@@ -39,7 +40,7 @@ def _marker(which: dict) -> Path:
 
 
 def models_here() -> bool:
-    """Docling's models and granite-docling's are in the plug-in's models folder (what the installer looks for)."""
+    """Docling's models and granite-docling's are in the engines' models folder (what the installer looks for)."""
     return _marker(STANDARD).is_file() and _marker(GRANITE).is_file()
 
 

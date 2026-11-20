@@ -133,28 +133,40 @@ Still to come:
 
 In Project Analyzer: *Plug-ins > Install a plug-in*, then *Set up a plug-in* (its own Python and the first packages),
 then **PDF Crosscheck > Install PDF engines**: it says what's missing and how big it is, asks, and installs it all
-into the plug-in's own folder (about 6 GB when everything is missing, the AI models included). **PDF engines on this computer** shows what's
+into the engines folder (about 6 GB when everything is missing, the AI models included). **PDF engines on this computer** shows what's
 ready. From the command line, `python -m pdf_crosscheck install` lists what's missing and `install --yes` installs it.
 
-By hand: two Pythons of its own, in the plug-in's folder, so nothing touches the computer's Python:
+**The engines folder** is the plug-in's own folder unless you choose another: **Where the engines go** on the install
+page, or `install --to "D:\PDF engines"`. It's remembered (in `%LOCALAPPDATA%\PDF Crosscheck\engines-folder.txt`), and
+a folder of its own is worth it: Project Analyzer replaces the plug-in's folder when the plug-in is updated, and
+engines kept elsewhere aren't downloaded again. A folder that already has other files in it gets a
+`PDF Crosscheck engines` folder inside it. Choosing another folder later leaves the old one as it is: delete it to
+free its space.
+
+**Python 3.12.** The engines run in two Pythons of their own, `.venv-engines` and `.venv-torch`, built from Python
+3.12 (or 3.13): some of their packages (onnxruntime, scikit-image) aren't published for newer ones yet. When the
+window runs on a newer Python, the installer finds 3.12 with Windows' `py` launcher; with no 3.12 on the computer it
+says to install it from python.org (it sits beside the others). `PDF_CROSSCHECK_PYTHON` names one by hand.
+
+By hand, in the engines folder, so nothing touches the computer's Python:
 
 ```bash
-python -m venv .venv
+py -3.12 -m venv .venv-engines
 ```
 
 ```bash
-.venv\Scripts\python -m pip install -r requirements\engines.txt -e .
+.venv-engines\Scripts\python -m pip install -r requirements\engines.txt
 ```
 
 ```bash
-python -m venv .venv-torch
+py -3.12 -m venv .venv-torch
 ```
 
 ```bash
 .venv-torch\Scripts\python -m pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple -r requirements\torch.txt
 ```
 
-Then the programs in `tools\` (not in Git): Poppler for Windows unpacked into `tools\poppler`, a Java 21 runtime
+(`requirements\` is the plug-in's folder's.) Then the programs in the engines folder's `tools\` (not in Git): Poppler for Windows unpacked into `tools\poppler`, a Java 21 runtime
 (Eclipse Temurin JRE) into `tools\java`, and `npm install --prefix tools\node @llamaindex/liteparse @opendocsg/pdf2md`.
 Tesseract and PdfCraft are found where they're installed. About 3 GB in all. `python -m pdf_crosscheck engines` says
 what's ready.

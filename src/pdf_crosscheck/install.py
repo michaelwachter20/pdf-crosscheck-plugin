@@ -2,9 +2,12 @@
 put it here. `python -m pdf_crosscheck install` lists what's missing; `install --yes` installs it (the window's
 "Install PDF engines" page asks first, then runs that).
 
-Everything goes into the plug-in's own folder, never into the computer's Python or Program Files: its two Pythons
-(.venv, .venv-torch), `tools\\` for Poppler, a Java runtime and the Node engines, and `models\\` for the AI models
-(each engine module downloads its own: fetch_models). The one exception is Tesseract,
+Everything goes into the engines folder (places.py: the plug-in's own folder unless the person chose another with
+`install --to FOLDER`), never into the computer's Python or Program Files: the engines' two Pythons (.venv-engines,
+.venv-torch), `tools\\` for Poppler, a Java runtime and the Node engines, and `models\\` for the AI models (each
+engine module downloads its own: fetch_models). The two Pythons are built from a Python their packages are published
+for (places.engine_python: 3.12 when the computer's newest is 3.15), and one built from another version is made
+again. The one exception is Tesseract,
 which has a Windows installer of its own (it asks Windows for permission). PdfCraft comes with ArtCraft, which
 Project Analyzer's "What's installed" page sets up.
 
@@ -20,7 +23,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import textwrap
 import urllib.request
@@ -29,7 +31,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import programs
+from . import places
 from .engines import ROOT, model_env
+from .places import LIGHT, TORCH
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 NODE_PACKAGES = ("@llamaindex/liteparse@2.19.0", "@opendocsg/pdf2md@0.4.0")
@@ -51,7 +55,7 @@ class Part:
 
 PARTS = (
     Part("python", "Light engines", "pypdf, PyMuPDF, OCRmyPDF, Windows OCR, docTR, RapidOCR, OpenDataLoader, Camelot, "
-         "Tabula, img2table", 1400, "pypi.org, into the plug-in's own Python (.venv)"),
+         "Tabula, img2table", 1400, "pypi.org, into the engines' own Python (.venv-engines)"),
     Part("torch", "PyTorch engines", "EasyOCR, Florence-2, Docling, granite-docling", 2500,
          "pypi.org and download.pytorch.org (CPU builds), into .venv-torch; their models are the AI models part"),
     Part("poppler", "Poppler", "pdftotext", 45, "Poppler for Windows (GitHub releases), into tools\\poppler"),
@@ -66,12 +70,17 @@ PARTS = (
 
 # The engine modules that download their own models (fetch_models) and say whether they're here (models_here), and
 # the Python each runs in.
-MODEL_MODULES = (("more_ocr", ".venv", "docTR"), ("torch_engines", ".venv-torch", "EasyOCR and Florence-2"),
-                 ("docling_engines", ".venv-torch", "Docling and granite-docling"))
+MODEL_MODULES = (("more_ocr", LIGHT, "docTR"), ("torch_engines", TORCH, "EasyOCR and Florence-2"),
+                 ("docling_engines", TORCH, "Docling and granite-docling"))
 
 
 def _python(folder: str) -> Path:
-    return ROOT / folder / "Scripts" / "python.exe"
+    return places.python_in(folder)
+
+
+def _right_version(folder: str) -> bool:
+    """The engines' Python in `folder` was built from a Python its packages are published for."""
+    return places.venv_version(places.engines_home() / folder) in places.SUPPORTED
 
 
 def _imports(python: Path, modules: list[str]) -> bool:
@@ -87,10 +96,10 @@ def _imports(python: Path, modules: list[str]) -> bool:
 
 def is_here(part: Part) -> bool:
     if part.key == "python":
-        return _imports(_python(".venv"), ["pdfplumber", "pypdf", "pymupdf", "ocrmypdf", "onnxtr", "rapidocr",
+        return _right_version(LIGHT) and _imports(_python(LIGHT), ["pdfplumber", "pypdf", "pymupdf", "ocrmypdf", "onnxtr", "rapidocr",
                                            "camelot", "tabula", "img2table", "opendataloader_pdf", "deskew"])
     if part.key == "torch":
-        return _imports(_python(".venv-torch"), ["torch", "easyocr", "transformers", "docling"])
+        return _right_version(TORCH) and _imports(_python(TORCH), ["torch", "easyocr", "transformers", "docling"])
     if part.key == "poppler":
         return programs.find("pdftotext") is not None
     if part.key == "java":
@@ -110,10 +119,29 @@ def is_here(part: Part) -> bool:
 
 # --- installing --------------------------------------------------------------------------------------------------
 
+def work_folders() -> dict[str, Path]:
+    """Where the installer's downloads wait and unpack: in the engines folder, not on C:. pip keeps every download in
+    %LOCALAPPDATA%\\pip\\cache and unpacks in %TEMP%, both on C:, so with the engines on another drive a full install
+    still put several GB on C: (PyTorch alone is ~0.5 GB of downloads, unpacked several times over)."""
+    work = places.engines_home() / ".install"
+    return {"pip": work / "pip-cache", "npm": work / "npm-cache", "temp": work / "temp"}
+
+
+def install_env(env: dict | None = None) -> dict:
+    """The environment every download runs in: pip's cache, npm's cache and the temporary folder in the engines
+    folder's `.install` (work_folders)."""
+    folders = work_folders()
+    for folder in folders.values():
+        folder.mkdir(parents=True, exist_ok=True)
+    return {**(env or os.environ), "PIP_CACHE_DIR": str(folders["pip"]), "npm_config_cache": str(folders["npm"]),
+            "TEMP": str(folders["temp"]), "TMP": str(folders["temp"]), "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
+
+
 def _run(command: list[str], say, cwd: Path | None = None, env: dict | None = None) -> None:
-    """Run a command, passing its lines on as they come. Raises RuntimeError when it fails."""
+    """Run a command, passing its lines on as they come, its downloads kept off C: (install_env). Raises
+    RuntimeError when it fails."""
     process = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                               encoding="utf-8", errors="replace", creationflags=NO_WINDOW, env=env)
+                               encoding="utf-8", errors="replace", creationflags=NO_WINDOW, env=install_env(env))
     last = ""
     for line in process.stdout:
         line = line.rstrip()
@@ -141,9 +169,23 @@ def _noise(line: str) -> bool:
                 or re.match(r"\s+\w+ = [\w.]+\($", line))
 
 
-def _base_python() -> str:
-    """The computer's own Python, to make the plug-in's Pythons from (this may be one of them)."""
-    return getattr(sys, "_base_executable", sys.executable) or sys.executable
+def _make_python(folder: str, say) -> Path:
+    """The engines' Python in `folder`, made from a Python their packages are published for. One made from another
+    version (3.15, where onnxruntime and scikit-image had no packages) is thrown away and made again: pip can't
+    change a Python's version, and its half-installed packages are no use."""
+    venv = places.engines_home() / folder
+    have = places.venv_version(venv)
+    if venv.exists() and have not in places.SUPPORTED:
+        said = f"Python {have[0]}.{have[1]}" if have else "a Python that can't say its version"
+        say(f"    {folder} was made with {said}, which the engines' packages aren't published for: making it again")
+        shutil.rmtree(venv)
+    if not _python(folder).is_file():
+        base = places.engine_python()
+        say(f"    Making {folder} from {base}")
+        _run([str(base), "-m", "venv", str(venv)], say)
+        _run([str(_python(folder)), "-m", "pip", "install", "--progress-bar", "off", "--disable-pip-version-check",
+              "--upgrade", "pip"], say)
+    return _python(folder)
 
 
 def _get(url: str) -> bytes:
@@ -154,7 +196,9 @@ def _get(url: str) -> bytes:
 
 def _unzip(data: bytes, target: Path) -> None:
     """Unpack a zip into `target`, refusing it whole if any file would land outside."""
-    with tempfile.TemporaryDirectory() as scratch:
+    temp = work_folders()["temp"]
+    temp.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=temp) as scratch:
         path = Path(scratch) / "download.zip"
         path.write_bytes(data)
         with zipfile.ZipFile(path) as archive:
@@ -170,15 +214,14 @@ def _unzip(data: bytes, target: Path) -> None:
 def install(part: Part, say=print) -> None:
     """Put one part on this computer. Raises RuntimeError with what went wrong."""
     if part.key == "python":
-        if not _python(".venv").is_file():
-            _run([_base_python(), "-m", "venv", str(ROOT / ".venv")], say)
-        _run([str(_python(".venv")), "-m", "pip", "install", "--progress-bar", "off", "-r",
-              str(ROOT / "requirements" / "engines.txt"), "-e", str(ROOT)], say)
+        # The plug-in's own code isn't installed into it: every process started in it is given src on PYTHONPATH
+        # (runner.py), so it never holds a copy of the code that an update of the plug-in leaves behind.
+        _run([str(_make_python(LIGHT, say)), "-m", "pip", "install", "--progress-bar", "off",
+              "--disable-pip-version-check", "-r", str(ROOT / "requirements" / "engines.txt")], say)
     elif part.key == "torch":
-        if not _python(".venv-torch").is_file():
-            _run([_base_python(), "-m", "venv", str(ROOT / ".venv-torch")], say)
-        _run([str(_python(".venv-torch")), "-m", "pip", "install", "--progress-bar", "off", "--index-url", TORCH_INDEX,
-              "--extra-index-url", "https://pypi.org/simple", "-r", str(ROOT / "requirements" / "torch.txt")], say)
+        _run([str(_make_python(TORCH, say)), "-m", "pip", "install", "--progress-bar", "off",
+              "--disable-pip-version-check", "--index-url", TORCH_INDEX, "--extra-index-url", "https://pypi.org/simple",
+              "-r", str(ROOT / "requirements" / "torch.txt")], say)
     elif part.key == "poppler":
         release = json.loads(_get(POPPLER_API))
         asset = next(a for a in release["assets"] if a["name"].lower().endswith(".zip"))
@@ -233,14 +276,14 @@ def where(part: Part) -> str:
         if not path:
             return ""
         try:
-            return str(path.relative_to(ROOT))
+            return str(path.relative_to(places.engines_home()))
         except ValueError:
             return str(path)
 
     if part.key == "python":
-        return short(ROOT / ".venv")
+        return short(places.engines_home() / LIGHT)
     if part.key == "torch":
-        return short(ROOT / ".venv-torch")
+        return short(places.engines_home() / TORCH)
     if part.key == "poppler":
         return short(programs.find("pdftotext"))
     if part.key == "java":
@@ -250,7 +293,7 @@ def where(part: Part) -> str:
     if part.key == "tesseract":
         return short(programs.find("tesseract"))
     if part.key == "models":
-        return short(ROOT / "models")
+        return short(places.engines_home() / "models")
     return ""
 
 
@@ -263,6 +306,8 @@ def listing(say=print) -> list[Part]:
     missing ones."""
     here = [(part, is_here(part)) for part in PARTS]
     gone = [part for part, ok in here if not ok]
+    say(f"ENGINES FOLDER  {places.engines_home()}")
+    say("")
     say("INSTALLED")
     installed = [part for part, ok in here if ok]
     if not installed:
@@ -307,5 +352,11 @@ def main(yes: bool, say=print) -> int:
         except Exception as error:  # noqa: BLE001 - one part failing doesn't stop the others
             failed += 1
             say(f"  {part.title}: not installed. {error}")
+    # The downloads' waiting room: emptied once everything is in; kept after a failure, so trying again doesn't
+    # download what already came.
+    work = work_folders()
+    shutil.rmtree(work["temp"], ignore_errors=True)
+    if not failed:
+        shutil.rmtree(work["temp"].parent, ignore_errors=True)
     say("\nDone." if not failed else f"\n{failed} part{'s' if failed != 1 else ''} couldn't be installed (above).")
     return 1 if failed else 0

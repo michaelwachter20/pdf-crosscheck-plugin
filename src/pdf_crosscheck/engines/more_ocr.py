@@ -23,15 +23,16 @@ from pathlib import Path
 from .. import programs
 from .textlayer import _is_turned, _turned_words
 from ..model import PageReading, Word, words_from_line
+from . import MODELS as ENGINE_MODELS
 from . import render
 
-# docTR's models go into the plug-in's own `models\onnxtr` folder (not Git), like Docling's: by default OnnxTR puts
-# them in ~\.cache\onnxtr in the user's profile, which removing the plug-in wouldn't clean up.
-ONNXTR_MODELS = Path(__file__).resolve().parents[3] / "models" / "onnxtr"
+# docTR's models go into the engines folder's `models\onnxtr` (not Git), like Docling's: by default OnnxTR puts
+# them in ~\.cache\onnxtr in the user's profile, which removing the engines wouldn't clean up.
+ONNXTR_MODELS = ENGINE_MODELS / "onnxtr"
 
 
 def models_here() -> bool:
-    """docTR's two models (finding words, reading them) are in the plug-in's models folder."""
+    """docTR's two models (finding words, reading them) are in the engines' models folder."""
     return len(list((ONNXTR_MODELS / "models").glob("*.onnx"))) >= 2
 
 
