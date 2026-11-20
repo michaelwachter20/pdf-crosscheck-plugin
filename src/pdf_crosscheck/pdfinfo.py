@@ -106,8 +106,10 @@ def quiet_pdfminer() -> None:
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
 
-def classify(pdf: Path, pages: list[int] | None = None) -> list[PageInfo]:
-    """Sort the given pages (all when None), from pdfplumber's characters and images."""
+def classify(pdf: Path, pages: list[int] | None = None, progress=None) -> list[PageInfo]:
+    """Sort the given pages (all when None), from pdfplumber's characters and images. `progress(done, of)` is told
+    after each page. Each page is let go once sorted: pdfplumber keeps every page it has opened, with its characters,
+    and a 961-page book took 6 GB."""
     import pdfplumber
 
     quiet_pdfminer()
@@ -115,7 +117,9 @@ def classify(pdf: Path, pages: list[int] | None = None) -> list[PageInfo]:
     found = []
     with pdfplumber.open(str(pdf)) as doc:
         wanted = pages or list(range(1, len(doc.pages) + 1))
-        for number in wanted:
+        for done, number in enumerate(wanted, 1):
+            if progress:
+                progress(done - 1, len(wanted))
             page = doc.pages[number - 1]
             # The crop box, in top-left sheet coordinates (pdfplumber gives both boxes bottom-left).
             media, crop = page.mediabox, page.cropbox or page.mediabox
@@ -153,6 +157,9 @@ def classify(pdf: Path, pages: list[int] | None = None) -> list[PageInfo]:
             kind = "scan" if readable < MIN_TEXT_CHARS or hidden else ("mixed" if pictures else "text")
             found.append(PageInfo(number, round(cw, 2), round(ch, 2), kind, readable, round(bad, 3), pictures,
                                   bool(hidden), (round(dx, 2), round(dy, 2))))
+            page.close()        # its characters and images, cached by pdfplumber, go
+    if progress:
+        progress(len(found), len(found))
     return found
 
 
@@ -199,15 +206,21 @@ def orientation(pdf: Path, number: int) -> int:
 def turn_pages(pdf: Path, turns: dict[int, int]) -> None:
     """Turn pages of the working copy upright: {page: degrees clockwise} added to each page's /Rotate, the PDF's own
     way of showing a page turned, so every engine (those reading pictures of it and those reading the PDF) sees it
-    upright. Only ever the working copy."""
-    from pypdf import PdfReader, PdfWriter
+    upright. Only ever the working copy. With PDFium (pypdfium2), which the plug-in's own Python has: this runs in
+    the reading's process, not an engine's, and pypdf is only in the engines' Python (a PDF with a sideways scan
+    stopped the reading with "No module named 'pypdf'")."""
+    import pypdfium2 as pdfium
 
-    writer = PdfWriter(clone_from=PdfReader(str(pdf)))
-    for number, degrees in turns.items():
-        writer.pages[number - 1].rotate(degrees)
     turned = pdf.with_name(pdf.stem + ".turned.pdf")
-    with open(turned, "wb") as out:
-        writer.write(out)
+    doc = pdfium.PdfDocument(str(pdf))
+    try:
+        for number, degrees in turns.items():
+            page = doc[number - 1]
+            page.set_rotation((page.get_rotation() + degrees) % 360)
+            page.close()
+        doc.save(str(turned))
+    finally:
+        doc.close()
     turned.replace(pdf)
 
 

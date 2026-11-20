@@ -55,6 +55,20 @@ class ReadingTest(unittest.TestCase):
             code = cli.main(["read", str(pdf), "--out", str(self.out), *extra])
         return code, said.getvalue()
 
+    def test_the_window_is_told_each_step(self):
+        """Project Analyzer's bar shows the `status:` lines (progress.py): every step of a reading says itself."""
+        from unittest import mock
+
+        with mock.patch.object(cli.STATUS, "every", 0):
+            code, said = self.read(self.pdf, "--engines", "pdfplumber,pypdfium2", "--again")
+        self.assertEqual(code, 0, said)
+        status = [line for line in said.splitlines() if line.startswith("status: ")]
+        for step in ("copying elm-street.pdf", "sorting the pages", "reading:", "comparing the readings",
+                     "writing the Markdown"):
+            self.assertTrue(any(step in line for line in status), (step, status))
+        shares = [int(line.split()[1].rstrip("%")) for line in status if line.split()[1].endswith("%")]
+        self.assertEqual(shares, sorted(shares), "the bar only goes forward")
+
     def test_born_digital_word_for_word(self):
         code, said = self.read(self.pdf)
         self.assertEqual(code, 0, said)
@@ -167,7 +181,12 @@ class ReadingTest(unittest.TestCase):
         self.assertGreater(info.width, info.height, "scanned sideways, the page is landscape")
         turn = pdfinfo.orientation(copy, 1)
         self.assertEqual(turn, 90, "Tesseract says it must turn a quarter clockwise")
-        pdfinfo.turn_pages(copy, {1: turn})
+        # Without pypdf, as in the plug-in's own Python, which runs the reading in Project Analyzer's window (only the
+        # engines' Python has it): the window's reading of a PDF with a sideways scan stopped on it.
+        from unittest import mock
+
+        with mock.patch.dict(sys.modules, {"pypdf": None}):
+            pdfinfo.turn_pages(copy, {1: turn})
         info = pdfinfo.classify(copy, [1])[0]
         self.assertLess(info.width, info.height, "turned, it's a portrait page again")
         self.assertEqual(pdfinfo.orientation(copy, 1), 0, "and upright")

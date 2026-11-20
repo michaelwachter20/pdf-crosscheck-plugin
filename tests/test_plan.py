@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import setup_path  # noqa: F401 - the package in src/, without installing
-from pdf_crosscheck import cli, engines, machine, plan
+from pdf_crosscheck import cli, engines, machine, plan, progress
 from pdf_crosscheck.engines import more_text
 from pdf_crosscheck.machine import Machine
 from pdf_crosscheck.pdfinfo import PageInfo
@@ -18,7 +18,59 @@ from pdf_crosscheck.pdfinfo import PageInfo
 def load_tests(loader, tests, ignore):
     tests.addTests(doctest.DocTestSuite(more_text))
     tests.addTests(doctest.DocTestSuite(cli))
+    tests.addTests(doctest.DocTestSuite(progress))
     return tests
+
+
+class OwnPythonTest(unittest.TestCase):
+    def test_the_reading_needs_only_the_plugins_own_packages(self):
+        """The reading itself runs in the plug-in's own Python (Project Analyzer's window starts it there), which has
+        only what pyproject.toml lists: pdfplumber (with pdfminer), pypdfium2 and Pillow. Each engine runs in its own
+        Python. turn_pages imported pypdf, in the engines' Python only, so a PDF with a sideways scan stopped the
+        window's reading with "No module named 'pypdf'". Every import is looked at, inside functions too."""
+        import ast
+        import sys
+
+        src = Path(setup_path.__file__).resolve().parent.parent / "src" / "pdf_crosscheck"
+        own = {"pdfplumber", "pdfminer", "pypdfium2", "PIL", "pdf_crosscheck"}
+        files = [p for p in src.glob("*.py") if p.name != "worker.py"] + [src / "engines" / "__init__.py"]
+        outside = {}
+        for path in files:
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                names = ([a.name for a in node.names] if isinstance(node, ast.Import) else
+                         [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module else [])
+                for name in names:
+                    top = name.split(".")[0]
+                    if top not in sys.stdlib_module_names and top not in own:
+                        outside.setdefault(path.name, set()).add(top)
+        self.assertEqual(outside, {}, "only the plug-in's own packages, outside the engines and the worker")
+
+
+class StatusTest(unittest.TestCase):
+    def test_reading_says_what_is_reading_and_how_far(self):
+        """The bar at the bottom of Project Analyzer's window only moved, with "Read PDFs thoroughly..." beside it, for
+        hours: a line came only when an engine ended. Now every few seconds: how many are done, which are reading,
+        how long so far and to go, in the reading's share of the bar."""
+        import time
+
+        from pdf_crosscheck.model import EngineResult
+
+        made = plan.make(["pdfplumber", "pypdfium2"], pages(4, "text"), here=BIG)
+        lines: list[str] = []
+
+        def slow(engine, *_a, **_k):
+            time.sleep(0.3)
+            return EngineResult(engine.name, "1")
+
+        with mock.patch.object(plan.runner, "run_engine", side_effect=slow), \
+                mock.patch.object(progress, "EVERY", 0.05):
+            plan.execute(made, Path("."), Path("x.pdf"), "d", say=lambda _line: None,
+                         status=progress.Status(lines.append, every=0))
+        self.assertTrue(lines, "status lines while it reads")
+        shares = [int(line.split()[1].rstrip("%")) for line in lines]
+        self.assertTrue(all(line.startswith("status: ") and "reading:" in line for line in lines), lines)
+        self.assertTrue(all(5 <= s <= 92 for s in shares), shares)
+        self.assertTrue(any("reading now: pdfplumber" in line or "reading now: PDFium" in line for line in lines), lines)
 
 
 def pages(n: int, kind: str = "scan") -> list[PageInfo]:

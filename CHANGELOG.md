@@ -32,6 +32,19 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
 - **xpdf's pdftotext isn't taken for Poppler's.** Git for Windows puts xpdf's `pdftotext` on PATH; it has no
   `-bbox-layout`, so the Poppler engine failed on every PDF (exit 99) and the installer, finding "Poppler", never
   fetched it. Only a `pdftotext -v` that says Poppler counts.
+- **A PDF with a sideways scan no longer stops the reading.** A scanned page lying on its side is turned upright in
+  the working copy before reading, and that was done with pypdf, which only the engines' Python has: the reading
+  itself runs in the plug-in's own Python (Project Analyzer's window starts it there), so it stopped with "No module
+  named 'pypdf'". It's done with PDFium now. A test reads every import of the reading's own modules, inside functions
+  too, and finds only the plug-in's own packages (pdfplumber, pypdfium2, Pillow).
+- **The window says what a reading is doing.** For hours the bar at the bottom of Project Analyzer's window only
+  moved beside "Read PDFs thoroughly...": a line came only when an engine ended. Every few seconds it now says the
+  step and how far along it is: copying the PDF, sorting the pages (200 of 961), checking which way up each scanned
+  page is, turning pages upright, then "reading: 5 of 19 engines done; reading now: docTR, EasyOCR; 12 min so far,
+  about 30 min left", then comparing the readings and writing the Markdown, with the bar filling as it goes
+  (`status:` lines, progress.py; the results list doesn't show them).
+- **Sorting the pages lets each go.** pdfplumber keeps every page it has opened, with its characters: sorting a
+  961-page book took 6 GB. Each page is closed once sorted.
 - **PdfCraft in a folder of your choosing is found.** The ArtCraft Launcher let it be installed in
   F:\pdfcraft\PdfCraft, which isn't on PATH or in Program Files, and Apps & features records no folder for it: PdfCraft
   and PdfCraft OCR read as missing, while Project Analyzer's What's installed found it (its folder had been given

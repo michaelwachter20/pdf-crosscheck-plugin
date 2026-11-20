@@ -33,9 +33,13 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import __version__, compose, machine, markdown, pdfinfo, places, plan, runner
+from . import __version__, compose, machine, markdown, pdfinfo, places, plan, progress, runner
 from .engines import AI_MODELS, DEFAULT, ENGINES, check_all
 from .model import EngineResult
+
+
+# What a reading is doing, for the bar at the bottom of Project Analyzer's window (progress.py).
+STATUS = progress.Status(lambda line: print(line, flush=True))
 
 
 def default_out() -> Path:
@@ -59,6 +63,7 @@ def cmd_read(args) -> int:
     failed = []
     for at, (pdf, stem) in enumerate(zip(pdfs, _stems(pdfs)), 1):
         print(f"\n=== {pdf.name} ({at} of {len(pdfs)})", flush=True)
+        STATUS.prefix = f"PDF {at} of {len(pdfs)}, "
         if _read_one(pdf, args, stem) != 0:
             failed.append(pdf.name)
     print(f"\nRead {len(pdfs) - len(failed)} of {len(pdfs)} PDFs." + (f" Not read: {', '.join(failed)}." if failed else ""))
@@ -112,18 +117,29 @@ def _read_into(pdf: Path, args, stem: str, out: Path) -> int:
     if unknown:
         print(f"Unknown engine {', '.join(unknown)}. `engines` lists them.")
         return 1
+    STATUS(None, None, f"copying {pdf.name} into the work folder (the PDF itself is only read)", force=True)
     work, copy, digest = runner.prepare(pdf)
+
+    def sorting(done: int, of: int) -> None:
+        STATUS(progress.SORT, done / max(of, 1), f"sorting the pages (text, mixed or scanned): {done} of {of}",
+               force=done == 0)
+
     try:
         pages = pdfinfo.parse_pages(args.pages, pdfinfo.page_count(copy))
-        infos = pdfinfo.classify(copy, pages)
+        infos = pdfinfo.classify(copy, pages, sorting)
         # A page scanned sideways or upside down is turned upright in the working copy first (pdfinfo.orientation);
         # the copy is then a different PDF, kept apart from the unturned one's readings.
-        turns = {i.page: pdfinfo.orientation(copy, i.page) for i in infos if i.kind == "scan"}
+        scanned = [i.page for i in infos if i.kind == "scan"]
+        turns = {}
+        for at, number in enumerate(scanned, 1):
+            STATUS(None, None, f"checking which way up each scanned page is: page {number} ({at} of {len(scanned)})")
+            turns[number] = pdfinfo.orientation(copy, number)
         turns = {page: degrees for page, degrees in turns.items() if degrees}
         if turns:
+            STATUS(None, None, f"turning {len(turns)} scanned page{'s' if len(turns) != 1 else ''} upright", force=True)
             pdfinfo.turn_pages(copy, turns)
             digest = runner.sha256(copy)
-            infos = pdfinfo.classify(copy, pages)
+            infos = pdfinfo.classify(copy, pages, sorting)
             print("Turned upright: " + ", ".join(f"page {p} by {d} degrees" for p, d in sorted(turns.items())) + ".",
                   flush=True)
         pdfinfo.save(infos, work / "pages.json")
@@ -149,7 +165,7 @@ def _read_into(pdf: Path, args, stem: str, out: Path) -> int:
         if args.plan:
             return 0
         results = plan.execute(reading, work, copy, digest, use_cache=not args.again,
-                               say=lambda line: print(line, flush=True))
+                               say=lambda line: print(line, flush=True), status=STATUS)
         for name, why in reading.skipped:
             results.setdefault(name, EngineResult(name, "", problem=why))
         if not any(not r.problem and r.pages for r in results.values()):
@@ -158,7 +174,9 @@ def _read_into(pdf: Path, args, stem: str, out: Path) -> int:
         own_title = pdfinfo.title(copy)
         if own_title.strip().lower() in (pdf.stem.lower(), pdf.name.lower()):
             own_title = ""   # a title that is only the file's name (Pillow writes one into every PDF it saves)
+        STATUS(progress.COMPOSE, 0.0, f"comparing the readings word by word, {len(pages)} pages", force=True)
         document = compose.compose(results, infos, own_title, pdf.name, fallback=pdf.stem)
+        STATUS(progress.COMPOSE, 0.8, "writing the Markdown and the review", force=True)
         written = markdown.write(document, out, stem, marks=not args.no_marks)
     finally:
         runner.remove_work(work)

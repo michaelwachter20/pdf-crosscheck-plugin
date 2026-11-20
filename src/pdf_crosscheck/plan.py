@@ -152,9 +152,13 @@ def make(names: list[str], infos: list[PageInfo], fast: bool = False, here: mach
     return plan
 
 
-def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=print) -> dict[str, EngineResult]:
+def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=print,
+            status=None) -> dict[str, EngineResult]:
     """Run the plan: light steps side by side as memory and cores allow, heavy ones alone. `say` gets a line as each
-    engine starts and ends."""
+    engine ends; `status` (progress.Status), every few seconds, how many are done, which are reading now and about
+    how long is left (from the plan's estimates, then from how fast it's going)."""
+    from . import progress
+
     results: dict[str, EngineResult] = {}
     lock = threading.Lock()
     running: list[Step] = []
@@ -163,6 +167,30 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
     total = len(pending)
     done = [0]
     baseline = [0.0]
+    began: dict[str, float] = {}
+    finished_work = [0.0]
+    all_work = sum(s.seconds for s in plan.steps) or 1.0
+    start = time.monotonic()
+    over = threading.Event()
+
+    def tell(force: bool = False) -> None:
+        """One status line: the work done (finished engines' estimates, and the running ones' share of theirs, never
+        all of it before they end) over the whole plan's."""
+        if status is None:
+            return
+        now = time.monotonic()
+        with lock:
+            names = [s.engine.title.split(" (")[0] for s in running]
+            part = (finished_work[0] + sum(min((now - began.get(s.engine.name, now)) / max(s.seconds, 1.0), 0.95)
+                                           * s.seconds for s in running)) / all_work
+            count = done[0]
+        elapsed = now - start
+        left = elapsed / part * (1 - part) if part >= 0.05 and elapsed > 30 else max(plan.seconds - elapsed, 0.0)
+        status(progress.READ, part, progress.reading_words(count, total, names, elapsed, left), force)
+
+    def keep_telling() -> None:
+        while not over.wait(progress.EVERY):
+            tell()
 
     def run(step: Step) -> None:
         name = step.engine.name
@@ -172,6 +200,7 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
         with lock:
             results[name] = result
             running.remove(step)
+            finished_work[0] += step.seconds
             done[0] += 1
             said = (f"not used: {result.problem}" if result.problem else
                     f"{sum(len(p.words) for p in result.pages)} words, {sum(len(p.tables) for p in result.pages)} "
@@ -179,6 +208,8 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
             say(f"[{done[0]}/{total}] {step.engine.title}: {said}")
 
     threads: list[threading.Thread] = []
+    teller = threading.Thread(target=keep_telling, daemon=True)
+    teller.start()
     while pending:
         with lock:
             step = pending[0]
@@ -196,11 +227,16 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
             if fits:
                 pending.pop(0)
                 running.append(step)
+                began[step.engine.name] = time.monotonic()
                 thread = threading.Thread(target=run, args=(step,), daemon=True)
                 threads.append(thread)
                 thread.start()
-        if not fits:
+        if fits:
+            tell()                 # a new engine reading now (unless a line went out a moment ago)
+        else:
             time.sleep(0.25)
     for thread in threads:
         thread.join()
+    over.set()
+    teller.join()
     return results
