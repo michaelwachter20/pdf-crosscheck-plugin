@@ -318,12 +318,24 @@ def listing(say=print) -> list[Part]:
         for more in lines[1:]:
             say(f"    {'':16} {more}")
         say(f"    {'':16} in {where(part)}")
-    say("  + PdfCraft         " + ("found: comes with ArtCraft" if programs.find("pdfcraft") else
-                                  "missing: it comes with ArtCraft (Project Analyzer's What's installed)"))
+    # PdfCraft isn't installed from here (the ArtCraft Launcher installs it, in a folder of the person's choosing),
+    # so it's under the heading that's true of it, with where it was found or how to get it.
+    pdfcraft = programs.find("pdfcraft")
+    if pdfcraft:
+        say(f"  + {'PdfCraft':16} PdfCraft text, PdfCraft OCR (from the ArtCraft Launcher)")
+        say(f"    {'':16} in {pdfcraft}")
     say("")
     say("MISSING" + (f": about {_size(sum(p.size_mb for p in gone))} in all" if gone else ""))
-    if not gone:
+    if not gone and pdfcraft:
         say("  nothing: every part is installed")
+    if not pdfcraft:
+        lines = textwrap.wrap("PdfCraft text, PdfCraft OCR: not installed from here. Install it with the ArtCraft "
+                              "Launcher (https://getartcraft.com); in a folder of your own, Windows records it and "
+                              "it's found there, or tell Project Analyzer's What's installed where it is (It's "
+                              "elsewhere)", 70)
+        say(f"  x {'PdfCraft':16} {lines[0]}")
+        for more in lines[1:]:
+            say(f"    {'':16} {more}")
     for part in gone:
         lines = textwrap.wrap(part.engines, 59) or [""]
         say(f"  x {part.title:16} {_size(part.size_mb):>8}   {lines[0]}")

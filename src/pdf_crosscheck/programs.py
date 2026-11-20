@@ -7,8 +7,13 @@ Two kinds of place:
   newest version first (the ArtCraft apps update themselves often and move between "Program Files\\PdfCraft" and
   "Program Files\\ArtCraft\\PdfCraft <version>").
 
-An environment variable PDF_CROSSCHECK_<NAME> (PDF_CROSSCHECK_TESSERACT=D:\\Tools\\tesseract.exe) wins over both;
-then the tools folder; then PATH; then Program Files.
+A program installed in a folder of the person's choosing (the ArtCraft Launcher lets them pick one:
+F:\\pdfcraft\\PdfCraft) is found through Windows' App Paths, where its installer records its main program
+(pdfcraft.exe; the command-line one is beside it): Apps & features records no folder for the ArtCraft apps. Or
+through the folder given Project Analyzer's What's installed ("It's elsewhere", in its programs.json).
+
+An environment variable PDF_CROSSCHECK_<NAME> (PDF_CROSSCHECK_TESSERACT=D:\\Tools\\tesseract.exe) wins over all;
+then the tools folder; then PATH; then App Paths; then Project Analyzer's saved folder; then Program Files.
 """
 
 from __future__ import annotations
@@ -34,6 +39,46 @@ KNOWN = {
     "pdf2md": (("pdf2md-cli.js",), ("node/node_modules/@opendocsg/pdf2md/lib",), ()),
     "gswin64c": (("gswin64c.exe",), ("ghostscript/*/bin", "ghostscript/bin"), ("gs/gs*/bin",)),
 }
+
+
+# name -> the names Windows' App Paths may record it under, besides its own file names (the ArtCraft apps record their
+# window program, pdfcraft.exe, beside which the command-line pdfcraft-cli.exe is).
+APP_PATHS = {"pdfcraft": ("pdfcraft.exe",), "tesseract": ("tesseract.exe",)}
+APP_PATHS_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"
+
+
+def app_path_folders(names: tuple[str, ...]) -> list[Path]:
+    """The folders Windows' App Paths records for these program names, the person's own (HKCU) first; only read."""
+    try:
+        import winreg
+    except ImportError:
+        return []
+    folders = []
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for name in names:
+            try:
+                with winreg.OpenKey(hive, rf"{APP_PATHS_KEY}\{name}") as key:
+                    value = str(winreg.QueryValueEx(key, "")[0]).strip().strip('"')
+            except OSError:
+                continue
+            if value:
+                folders.append(Path(os.path.expandvars(value)).parent)
+    return list(dict.fromkeys(folders))
+
+
+def analyzer_saved(name: str) -> Path | None:
+    """The program's path given Project Analyzer's What's installed ("It's elsewhere"), when it's still there."""
+    import json
+
+    local = os.environ.get("LOCALAPPDATA")
+    if not local:
+        return None
+    try:
+        saved = json.loads((Path(local) / "Project Analyzer" / "programs.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    path = Path(str(saved.get(name, ""))) if isinstance(saved, dict) and saved.get(name) else None
+    return path if path and path.is_file() else None
 
 
 def tools_folder() -> Path:
@@ -97,6 +142,13 @@ def find(name: str) -> Path | None:
         on_path = shutil.which(exe)
         if on_path and _right_program(name, Path(on_path)):
             return Path(on_path)
+    for folder in app_path_folders(tuple(dict.fromkeys((*APP_PATHS.get(name, ()), *exes)))):
+        for exe in exes:
+            if (folder / exe).is_file() and _right_program(name, folder / exe):
+                return folder / exe
+    saved = analyzer_saved(name)
+    if saved and saved.name.lower() in (exe.lower() for exe in exes) and _right_program(name, saved):
+        return saved
     for root in _roots():
         found = _newest(root, in_programs, exes) if in_programs else None
         if found and _right_program(name, found):

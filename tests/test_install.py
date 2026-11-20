@@ -317,6 +317,69 @@ class InstallTest(unittest.TestCase):
                 programs._checked.clear()
                 self.assertEqual(programs.find("pdftotext"), xpdf)
 
+    def test_pdfcraft_in_a_folder_of_its_own_is_found(self):
+        """The ArtCraft Launcher let the person install PdfCraft in F:\\pdfcraft\\PdfCraft. Apps & features records no
+        folder for it, PATH and Program Files don't have it: it's found through Windows' App Paths, where the
+        installer recorded pdfcraft.exe, or through the folder given Project Analyzer's What's installed."""
+        import json
+        import tempfile
+        from unittest import mock
+
+        from pdf_crosscheck import programs
+
+        with tempfile.TemporaryDirectory() as folder:
+            own = Path(folder) / "pdfcraft" / "PdfCraft"
+            own.mkdir(parents=True)
+            (own / "pdfcraft-cli.exe").write_bytes(b"")
+            settings = Path(folder) / "local"
+            nowhere = {"PDF_CROSSCHECK_TOOLS": str(Path(folder) / "none"), "LOCALAPPDATA": str(settings)}
+            with mock.patch.dict("os.environ", nowhere), \
+                    mock.patch.object(programs.shutil, "which", return_value=None), \
+                    mock.patch.object(programs, "_roots", return_value=[]):
+                with mock.patch.object(programs, "app_path_folders", return_value=[]):
+                    self.assertIsNone(programs.find("pdfcraft"), "nowhere it's looked for")
+                    (settings / "Project Analyzer").mkdir(parents=True)
+                    (settings / "Project Analyzer" / "programs.json").write_text(
+                        json.dumps({"pdfcraft": str(own / "pdfcraft-cli.exe")}), encoding="utf-8")
+                    self.assertEqual(programs.find("pdfcraft"), own / "pdfcraft-cli.exe",
+                                     "the folder given Project Analyzer's What's installed")
+                    (settings / "Project Analyzer" / "programs.json").unlink()
+                with mock.patch.object(programs, "app_path_folders", return_value=[own]) as asked:
+                    self.assertEqual(programs.find("pdfcraft"), own / "pdfcraft-cli.exe", "Windows' App Paths")
+                    self.assertIn("pdfcraft.exe", asked.call_args.args[0], "asked by its window program's name")
+
+    def test_pdfcraft_is_listed_under_what_is_true_of_it(self):
+        """It was listed under INSTALLED with a + and the word "missing", while MISSING said nothing was."""
+        from unittest import mock
+
+        from pdf_crosscheck import programs
+
+        for found, heading in ((None, "MISSING"), (Path("F:/pdfcraft/PdfCraft/pdfcraft-cli.exe"), "INSTALLED")):
+            lines: list[str] = []
+            with mock.patch.object(programs, "find", return_value=found), \
+                    mock.patch.object(install, "is_here", return_value=True):
+                install.listing(lines.append)
+            under = lines[:lines.index("MISSING")] if heading == "INSTALLED" else lines[lines.index("MISSING"):]
+            text = "\n".join(lines)
+            self.assertTrue(any("PdfCraft" in line for line in under), (heading, text))
+            self.assertNotIn("missing: it comes", text)
+            if found is None:
+                self.assertNotIn("nothing: every part is installed", text)
+                self.assertIn("ArtCraft", text)
+            else:
+                self.assertIn(str(found), text)
+            self.assertTrue(all(len(line) <= 100 for line in lines), text)
+
+    def test_pdfminers_warnings_stay_out_of_a_reading(self):
+        """311 lines of "Cannot set non-stroke color" for one textbook looked like errors; its errors still show."""
+        import logging
+
+        from pdf_crosscheck import pdfinfo
+
+        pdfinfo.quiet_pdfminer()
+        self.assertFalse(logging.getLogger("pdfminer.pdfinterp").isEnabledFor(logging.WARNING))
+        self.assertTrue(logging.getLogger("pdfminer.pdfinterp").isEnabledFor(logging.ERROR))
+
     def test_install_page_has_the_folder_box(self):
         import json
 

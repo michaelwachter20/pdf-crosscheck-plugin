@@ -18,6 +18,7 @@ from .model import EngineResult
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    pdfinfo.quiet_pdfminer()     # an engine built on pdfminer (pdfplumber, pdfminer.six) warns the same way
     if argv[:1] == ["--check"] and len(argv) == 2:
         from .engines import check_here
 

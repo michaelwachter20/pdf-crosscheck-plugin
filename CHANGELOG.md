@@ -32,6 +32,15 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
 - **xpdf's pdftotext isn't taken for Poppler's.** Git for Windows puts xpdf's `pdftotext` on PATH; it has no
   `-bbox-layout`, so the Poppler engine failed on every PDF (exit 99) and the installer, finding "Poppler", never
   fetched it. Only a `pdftotext -v` that says Poppler counts.
+- **PdfCraft in a folder of your choosing is found.** The ArtCraft Launcher let it be installed in
+  F:\pdfcraft\PdfCraft, which isn't on PATH or in Program Files, and Apps & features records no folder for it: PdfCraft
+  and PdfCraft OCR read as missing, while Project Analyzer's What's installed found it (its folder had been given
+  there by hand). It's now also looked for where Windows' App Paths says its installer put pdfcraft.exe, and in the
+  folder given Project Analyzer ("It's elsewhere"). The parts list showed it under INSTALLED with a + and the word
+  "missing", while MISSING said nothing was: it's now under the heading that's true, with where it is or how to get it.
+- **pdfminer's warnings stay out of a reading's output.** A PDF that sets a colour with two numbers made pdfminer
+  (inside pdfplumber) print "Cannot set non-stroke color: 2 components specified ..." each time: 311 lines for one
+  textbook, which looked like errors. The text is read all the same; its errors still show.
 - **A glyph with no character no longer wins the vote.** In a surveying textbook the bars of an absolute value
   (`|-0.223|`) have no character in the text layer: pdfplumber and pdfminer write `(cid:29)`, pypdf `/H20841`, the
   others leave them out. Four OCR engines read the bars, but `(cid:29)-0.223(cid:29)` went into the Markdown with 16 %

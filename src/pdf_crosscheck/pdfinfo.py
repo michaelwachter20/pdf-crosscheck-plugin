@@ -96,9 +96,21 @@ def title(pdf: Path) -> str:
     return "" if found.lower().startswith(("microsoft word -", "untitled")) else found
 
 
+def quiet_pdfminer() -> None:
+    """Keep pdfminer's warnings (inside pdfplumber) out of the reading's output: a PDF that sets a colour with two
+    numbers, which no colour space has, makes it say "Cannot set non-stroke color: 2 components specified ..." for
+    every time it does, 311 lines for one textbook, which looked like errors. Its text is read all the same. Its
+    errors still show."""
+    import logging
+
+    logging.getLogger("pdfminer").setLevel(logging.ERROR)
+
+
 def classify(pdf: Path, pages: list[int] | None = None) -> list[PageInfo]:
     """Sort the given pages (all when None), from pdfplumber's characters and images."""
     import pdfplumber
+
+    quiet_pdfminer()
 
     found = []
     with pdfplumber.open(str(pdf)) as doc:
