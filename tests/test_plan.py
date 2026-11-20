@@ -46,6 +46,56 @@ class OwnPythonTest(unittest.TestCase):
         self.assertEqual(outside, {}, "only the plug-in's own packages, outside the engines and the worker")
 
 
+class PicturesFirstTest(unittest.TestCase):
+    def setUp(self):
+        self.saved = dict(engines._checked)
+        engines._checked.update({name: (True, "test") for name in engines.ENGINES})
+
+    def tearDown(self):
+        engines._checked.clear()
+        engines._checked.update(self.saved)
+
+    def test_text_readers_start_while_the_pictures_are_drawn(self):
+        """The first OCR engine drew the pictures itself, one at a time on one core, while it held every core:
+        nothing else could start, and the computer sat idle for minutes. The pictures are drawn first, side by side,
+        while the text readers read; an OCR engine starts once they're drawn."""
+        import tempfile
+        import threading
+        import time
+
+        from pdf_crosscheck.model import EngineResult
+
+        made = plan.make(["pdfplumber", "onnxtr"], pages(6, "mixed"), here=BIG)
+        events: list[tuple[str, float]] = []
+        lock = threading.Lock()
+
+        def note(what: str) -> None:
+            with lock:
+                events.append((what, time.monotonic()))
+
+        def draw(copy, work, wanted, processes=None):
+            note(f"drawing {len(wanted)} with {processes}")
+            time.sleep(0.6)
+            note("drawn")
+
+        def read(engine, *_a, **_k):
+            note(f"start {engine.name}")
+            time.sleep(0.1)
+            return EngineResult(engine.name, "1")
+
+        with tempfile.TemporaryDirectory() as work, \
+                mock.patch.object(plan.runner, "draw_pages", side_effect=draw), \
+                mock.patch.object(plan.runner, "run_engine", side_effect=read), \
+                mock.patch.object(plan.os, "cpu_count", return_value=16):
+            plan.execute(made, Path(work), Path("x.pdf"), "d", use_cache=False, say=lambda _line: None)
+        when = {what: at for what, at in events}
+        drawing = next(what for what, _at in events if what.startswith("drawing"))
+        self.assertEqual(drawing.split()[1], "6", "every page the OCR engine reads")
+        self.assertGreater(int(drawing.split()[-1]), 1, "in several processes")
+        self.assertLess(when["start pdfplumber"], when["drawn"], "the text reader didn't wait for the pictures")
+        self.assertGreater(when["start onnxtr"], when["drawn"], "the OCR engine started once they were drawn")
+
+
 class StatusTest(unittest.TestCase):
     def test_reading_says_what_is_reading_and_how_far(self):
         """The bar at the bottom of Project Analyzer's window only moved, with "Read PDFs thoroughly..." beside it, for

@@ -55,6 +55,24 @@ class ReadingTest(unittest.TestCase):
             code = cli.main(["read", str(pdf), "--out", str(self.out), *extra])
         return code, said.getvalue()
 
+    def test_pictures_drawn_side_by_side(self):
+        """The pages' pictures for OCR are drawn by several processes at once, each a share of the pages."""
+        import shutil
+
+        from pdf_crosscheck import pdfinfo, runner
+
+        work = self.home / "drawing"
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir()
+        copy = work / "source.pdf"
+        shutil.copyfile(self.scan, copy)
+        wanted = list(range(1, pdfinfo.page_count(copy) + 1))
+        pdfinfo.save(pdfinfo.classify(copy, wanted), work / "pages.json")
+        runner.draw_pages(copy, work, wanted, processes=len(wanted))
+        self.assertEqual(runner.drawn(work, wanted), len(wanted))
+        for number in wanted:
+            self.assertTrue(runner.picture_path(work, number).read_bytes().startswith(b"\x89PNG"))
+
     def test_the_window_is_told_each_step(self):
         """Project Analyzer's bar shows the `status:` lines (progress.py): every step of a reading says itself."""
         from unittest import mock

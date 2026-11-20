@@ -43,6 +43,12 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   page is, turning pages upright, then "reading: 5 of 19 engines done; reading now: docTR, EasyOCR; 12 min so far,
   about 30 min left", then comparing the readings and writing the Markdown, with the bar filling as it goes
   (`status:` lines, progress.py; the results list doesn't show them).
+- **The page pictures are drawn on many cores, and the text readers don't wait for them.** The first OCR engine to
+  start drew the pictures every OCR engine reads, one page at a time on one core, while it held every core (docTR
+  takes them all), so nothing else could start: for a textbook's 228 pictures the computer sat idle for 4 minutes,
+  "reading: 0 of 21 engines done". Now the reading draws them first, in several processes side by side (as many as
+  half the cores and the free memory allow), while the engines that read the text layer start at once; an engine
+  that reads pictures starts once they're drawn. The bar says "drawing the pages as pictures for OCR: 120 of 228".
 - **Sorting the pages lets each go.** pdfplumber keeps every page it has opened, with its characters: sorting a
   961-page book took 6 GB. Each page is closed once sorted.
 - **PdfCraft in a folder of your choosing is found.** The ArtCraft Launcher let it be installed in

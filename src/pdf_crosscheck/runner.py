@@ -156,14 +156,42 @@ def _one_process(engine: Engine, work: Path, copy: Path, pages: list[int], cap: 
     return EngineResult.from_dict(json.loads(out.read_text(encoding="utf-8")))
 
 
-def _render_first(engine: Engine, copy: Path, work: Path, pages: list[int]) -> None:
-    """OCR engines share the page pictures; when several start at once, the first draws them and the others wait,
-    so no two processes write the same picture. They're drawn in the light engines' Python (.venv-engines), whatever
-    Python started the reading, so a scan is straightened the same way every time (that Python has `deskew`)."""
-    if engine.kind not in ("ocr", "table", "describe"):
-        return
+PICTURE_KINDS = ("ocr", "table", "describe")     # the engines that read the page pictures
+RENDER_GB = 0.5             # what one process drawing pictures needs (a 300 dpi page, its Python, PDFium)
+
+
+def picture_path(work: Path, number: int) -> Path:
+    return work / "pages" / f"p{number:04d}.png"
+
+
+def drawn(work: Path, pages: list[int]) -> int:
+    """How many of `pages` have their picture."""
+    return sum(1 for n in pages if picture_path(work, n).is_file())
+
+
+def render_processes(pages: int, cores: int | None = None, free_gb: float | None = None) -> int:
+    """How many processes draw `pages` pictures side by side: one per core but one, as memory allows.
+
+    >>> render_processes(228, cores=16, free_gb=40.0), render_processes(3, cores=16, free_gb=40.0)
+    (15, 3)
+    >>> render_processes(228, cores=16, free_gb=2.0), render_processes(228, cores=1, free_gb=40.0)
+    (2, 1)
+    """
+    cores = cores or os.cpu_count() or 1
+    free = machine.memory_gb()[1] if free_gb is None else free_gb
+    by_memory = int(max((free or 4.0) - MARGIN_GB, RENDER_GB) // RENDER_GB)
+    return max(1, min(pages, max(cores - 1, 1), by_memory))
+
+
+def draw_pages(copy: Path, work: Path, pages: list[int], processes: int | None = None) -> None:
+    """Draw the pictures of `pages` the OCR engines share (render.page_image) that aren't drawn yet, in `processes`
+    processes side by side (render_processes when not given), each a share of the pages. One at a time, in one
+    process, a 961-page book's 228 pictures took 4 minutes on one core while 15 others waited. Drawn in the light
+    engines' Python (.venv-engines), whatever Python started the reading, so a scan is straightened the same way every
+    time (that Python has `deskew`). Only one drawing at a time (_pages_lock), so no two processes write the same
+    picture. Raises RuntimeError with the last words of a process that failed."""
     with _pages_lock:
-        missing = [n for n in pages if not (work / "pages" / f"p{n:04d}.png").is_file()]
+        missing = [n for n in pages if not picture_path(work, n).is_file()]
         if not missing:
             return
         python = python_in(LIGHT)
@@ -173,12 +201,34 @@ def _render_first(engine: Engine, copy: Path, work: Path, pages: list[int]) -> N
             for number in missing:
                 render.page_image(copy, number, work)
             return
-        done = subprocess.run([str(python), "-m", "pdf_crosscheck.worker", "--render", str(copy), str(work),
-                               ",".join(map(str, missing))], capture_output=True, text=True, timeout=60 + 20 * len(missing),
-                              env={**os.environ, "PYTHONPATH": str(ROOT / "src")}, creationflags=NO_WINDOW)
-        if done.returncode != 0:
-            said = (done.stderr or done.stdout).strip().splitlines()
-            raise RuntimeError(said[-1] if said else f"exit code {done.returncode}")
+        count = max(1, min(processes or render_processes(len(missing)), len(missing)))
+        chunks = [missing[i::count] for i in range(count)]
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+        started = [(chunk, subprocess.Popen([str(python), "-m", "pdf_crosscheck.worker", "--render", str(copy),
+                                             str(work), ",".join(map(str, chunk))], stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, text=True, env=env, creationflags=NO_WINDOW))
+                   for chunk in chunks]
+        failed = ""
+        for chunk, process in started:
+            try:
+                out, err = process.communicate(timeout=60 + 20 * len(chunk))
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                failed = failed or f"drawing pages {chunk[0]}... took longer than {60 + 20 * len(chunk)} seconds"
+                continue
+            if process.returncode != 0:
+                said = (err or out).strip().splitlines()
+                failed = failed or (said[-1] if said else f"exit code {process.returncode}")
+        if failed:
+            raise RuntimeError(failed)
+
+
+def _render_first(engine: Engine, copy: Path, work: Path, pages: list[int]) -> None:
+    """An engine that reads pictures gets its pages' pictures first (draw_pages; usually drawn already, by the plan,
+    before any such engine started: plan.execute)."""
+    if engine.kind in PICTURE_KINDS:
+        draw_pages(copy, work, pages)
 
 
 def run_engine(engine: Engine, work: Path, copy: Path, digest: str, pages: list[int], use_cache: bool = True,

@@ -53,15 +53,21 @@ class Status:
             self.say(f"status: {self.prefix}{words}")
 
 
-def reading_words(done: int, total: int, running: list[str], elapsed: float, left: float | None) -> str:
-    """The reading step in words: how many engines are done, which are reading now, how long so far and to go.
+def reading_words(done: int, total: int, running: list[str], elapsed: float, left: float | None,
+                  pictures: tuple[int, int] | None = None) -> str:
+    """The reading step in words: how many engines are done, which are reading now, how long so far and to go, and
+    while the pages are drawn for OCR (`pictures`: drawn, of), how far that is.
 
     >>> reading_words(5, 19, ["docTR", "EasyOCR"], 700, 1800)
     'reading: 5 of 19 engines done; reading now: docTR, EasyOCR; 12 min so far, about 30 min left'
     >>> reading_words(0, 3, ["Docling"], 30, None)
     'reading: 0 of 3 engines done; reading now: Docling; under a minute so far'
+    >>> reading_words(2, 21, ["pdfplumber"], 40, None, (120, 228)).split("; ")[1]
+    'drawing the pages as pictures for OCR: 120 of 228'
     """
     words = f"reading: {done} of {total} engines done"
+    if pictures:
+        words += f"; drawing the pages as pictures for OCR: {pictures[0]} of {pictures[1]}"
     if running:
         words += f"; reading now: {', '.join(running)}"
     words += f"; {minutes(elapsed)} so far"

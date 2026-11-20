@@ -156,7 +156,13 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
             status=None) -> dict[str, EngineResult]:
     """Run the plan: light steps side by side as memory and cores allow, heavy ones alone. `say` gets a line as each
     engine ends; `status` (progress.Status), every few seconds, how many are done, which are reading now and about
-    how long is left (from the plan's estimates, then from how fast it's going)."""
+    how long is left (from the plan's estimates, then from how fast it's going).
+
+    The page pictures the OCR, table and picture engines read are drawn first, on half the cores side by side
+    (runner.draw_pages), while the engines that read the text layer start at once; an engine that reads pictures
+    starts once they're drawn. Before, the first OCR engine drew them itself, one at a time on one core, while it
+    held every core (docTR takes them all), so nothing else could start: 4 minutes of an idle computer for 228
+    pictures."""
     from . import progress
 
     results: dict[str, EngineResult] = {}
@@ -172,6 +178,26 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
     all_work = sum(s.seconds for s in plan.steps) or 1.0
     start = time.monotonic()
     over = threading.Event()
+    # The pictures every engine that reads them needs (not one whose reading is kept: it reads nothing).
+    pictures = sorted({n for s in plan.steps if s.engine.kind in runner.PICTURE_KINDS
+                       and not (use_cache and runner.cached(s.engine, digest, s.pages)) for n in s.pages})
+    drawer: list[threading.Thread] = []
+    draw_cores = 0
+    baseline[0] = machine.memory_gb()[1] or 4.0     # what's free before any of ours runs, the drawing included
+    if pictures and runner.drawn(work, pictures) < len(pictures):
+        draw_cores = runner.render_processes(len(pictures), cores=max(cores // 2, 2))
+
+        def draw() -> None:
+            try:
+                runner.draw_pages(copy, work, pictures, draw_cores)
+            except Exception:  # noqa: BLE001 - each engine then draws its own and says what went wrong
+                pass
+
+        drawer.append(threading.Thread(target=draw, daemon=True))
+        drawer[0].start()
+
+    def drawing() -> bool:
+        return bool(drawer) and drawer[0].is_alive()
 
     def tell(force: bool = False) -> None:
         """One status line: the work done (finished engines' estimates, and the running ones' share of theirs, never
@@ -186,7 +212,8 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
             count = done[0]
         elapsed = now - start
         left = elapsed / part * (1 - part) if part >= 0.05 and elapsed > 30 else max(plan.seconds - elapsed, 0.0)
-        status(progress.READ, part, progress.reading_words(count, total, names, elapsed, left), force)
+        pictures_now = (runner.drawn(work, pictures), len(pictures)) if drawing() else None
+        status(progress.READ, part, progress.reading_words(count, total, names, elapsed, left, pictures_now), force)
 
     def keep_telling() -> None:
         while not over.wait(progress.EVERY):
@@ -212,20 +239,25 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
     teller.start()
     while pending:
         with lock:
-            step = pending[0]
+            # While the pictures are drawn, only engines that don't read them may start; the drawing counts as
+            # running, with its cores and memory.
+            busy_drawing = drawing()
+            ready = [s for s in pending if not (busy_drawing and s.engine.kind in runner.PICTURE_KINDS)]
+            step = ready[0] if ready else None
             # What's free is measured when none of ours runs; running engines are counted at what they're expected
             # to use (an engine just started hasn't loaded its models yet, so free memory then flatters).
-            if not running:
+            if not running and not busy_drawing:
                 baseline[0] = machine.memory_gb()[1] or 4.0
-            reserved = sum(s.memory_gb for s in running)
+            reserved = sum(s.memory_gb for s in running) + (draw_cores * runner.RENDER_GB if busy_drawing else 0.0)
             free = min(baseline[0] - reserved, machine.memory_gb()[1] or 4.0)
-            used_cores = sum(s.processes * max(s.threads, 1) if not s.engine.heavy else cores for s in running)
+            used_cores = (sum(s.processes * max(s.threads, 1) if not s.engine.heavy else cores for s in running)
+                          + (draw_cores if busy_drawing else 0))
             heavy_running = any(s.engine.heavy for s in running)
-            fits = (not running) or (
+            fits = step is not None and ((not running and not busy_drawing) or (
                 not step.engine.heavy and not heavy_running
-                and step.memory_gb + MARGIN_GB <= free and used_cores + step.processes <= cores)
+                and step.memory_gb + MARGIN_GB <= free and used_cores + step.processes <= cores))
             if fits:
-                pending.pop(0)
+                pending.remove(step)
                 running.append(step)
                 began[step.engine.name] = time.monotonic()
                 thread = threading.Thread(target=run, args=(step,), daemon=True)
