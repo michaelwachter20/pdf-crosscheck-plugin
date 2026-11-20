@@ -98,6 +98,25 @@ class Element:
 # A scanned page no engine read (no OCR engine installed, or every one failed): `read` then ends with an error, so a
 # program using the reading never takes this note for the page's text.
 NO_READING = "No engine could read this page."
+# A scanned page the OCR engines read and found nothing on (the blank back of a title page): read, and empty.
+BLANK = "A blank page: every engine that read it found nothing on it."
+
+
+def nothing_found_means(readings: dict, ocr_engines: set[str]) -> str:
+    """What a scanned page with no words means: BLANK when an OCR engine read it without trouble and found nothing,
+    else NO_READING (none read it: no OCR engine installed, or each one failed on it). A textbook's blank page 20
+    made a 228-page reading end with "No engine could read page 20: the reading isn't complete".
+
+    >>> from pdf_crosscheck.model import PageReading
+    >>> nothing_found_means({"tesseract": PageReading(20, 612, 792)}, {"tesseract"}) == BLANK
+    True
+    >>> nothing_found_means({"tesseract": PageReading(20, 612, 792, note="it timed out")}, {"tesseract"}) == NO_READING
+    True
+    >>> nothing_found_means({"pdfplumber": PageReading(20, 612, 792)}, {"tesseract"}) == NO_READING
+    True
+    """
+    read = any(engine in ocr_engines and not reading.note for engine, reading in readings.items())
+    return BLANK if read else NO_READING
 
 
 @dataclass
@@ -928,7 +947,8 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
     if region or elements:
         _mark_tables(elements, tables)
     elif scan:
-        stats.notes.append(NO_READING)
+        # Read and empty (a blank page) isn't unread: only an unread one makes the reading incomplete (cli).
+        stats.notes.append(nothing_found_means(readings, {e for e in ENGINES if ENGINES[e].kind == "ocr"}))
     picture_tokens = []
     for n, box in enumerate(info.pictures, start=1):
         on_it = {e: [w for w in r.words if inside(w.center, box, 2.0)] for e, r in readings.items()

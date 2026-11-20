@@ -138,7 +138,7 @@ def _read_into(pdf: Path, args, stem: str, out: Path) -> int:
         if turns:
             STATUS(None, None, f"turning {len(turns)} scanned page{'s' if len(turns) != 1 else ''} upright", force=True)
             pdfinfo.turn_pages(copy, turns)
-            digest = runner.sha256(copy)
+            digest = runner.turned_digest(digest, turns)
             infos = pdfinfo.classify(copy, pages, sorting)
             print("Turned upright: " + ", ".join(f"page {p} by {d} degrees" for p, d in sorted(turns.items())) + ".",
                   flush=True)

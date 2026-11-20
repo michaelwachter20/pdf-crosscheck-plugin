@@ -49,6 +49,15 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   "reading: 0 of 21 engines done". Now the reading draws them first, in several processes side by side (as many as
   half the cores and the free memory allow), while the engines that read the text layer start at once; an engine
   that reads pictures starts once they're drawn. The bar says "drawing the pages as pictures for OCR: 120 of 228".
+- **A blank page isn't an unread one.** A scanned book's blank page (the back of its title page) made a 228-page
+  reading that had gone well end with "No engine could read page 20: the reading isn't complete": every OCR engine
+  had read it and found nothing. A scanned page the OCR engines read without trouble and found nothing on is now "A
+  blank page"; "No engine could read this page", which makes the reading end with an error, is left for a page none
+  could read (no OCR engine, or each one failed on it).
+- **A PDF with pages turned upright finds what it kept.** Readings are kept by the working copy's SHA-256, taken
+  after sideways pages are turned; PDFium writes a new random file ID each time it saves, so a PDF with a sideways
+  scan never found its kept readings: read again, or after a stop, it read everything anew (3 hours for a book's AI
+  models). They're kept by the original PDF's SHA-256 and the turns now (runner.turned_digest).
 - **Sorting the pages lets each go.** pdfplumber keeps every page it has opened, with its characters: sorting a
   961-page book took 6 GB. Each page is closed once sorted.
 - **PdfCraft in a folder of your choosing is found.** The ArtCraft Launcher let it be installed in

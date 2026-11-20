@@ -55,6 +55,34 @@ class ReadingTest(unittest.TestCase):
             code = cli.main(["read", str(pdf), "--out", str(self.out), *extra])
         return code, said.getvalue()
 
+    def test_a_sideways_scan_read_again_uses_what_was_kept(self):
+        """A PDF with a page turned upright was kept under its turned copy's SHA-256, which changes every time (PDFium
+        writes a new random file ID): read again, or after a stop, it read everything anew. The key is the original
+        and the turns now."""
+        if not ENGINES["tesseract"].available()[0]:
+            self.skipTest("no Tesseract on this computer")
+        import pypdfium2 as pdfium
+
+        side = self.home / "sideways-again"
+        side.mkdir(exist_ok=True)
+        doc = pdfium.PdfDocument(str(self.scan))
+        try:
+            pages = [p.render(scale=200 / 72, grayscale=True).to_pil().rotate(90, expand=True) for p in doc]
+        finally:
+            doc.close()
+        pdf = side / "sideways.pdf"
+        pages[0].save(pdf, save_all=True, append_images=pages[1:], resolution=200)
+        from pdf_crosscheck import places
+
+        cache = places.reading_cache(self.out)      # the test's own (PDF_CROSSCHECK_CACHE)
+        code, said = self.read(pdf, "--engines", "tesseract")
+        self.assertEqual(code, 0, said)
+        self.assertIn("Turned upright", said)
+        kept = sorted(p.name for p in cache.iterdir())
+        code, said = self.read(pdf, "--engines", "tesseract")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(sorted(p.name for p in cache.iterdir()), kept, "nothing new kept: the first reading was used")
+
     def test_pictures_drawn_side_by_side(self):
         """The pages' pictures for OCR are drawn by several processes at once, each a share of the pages."""
         import shutil

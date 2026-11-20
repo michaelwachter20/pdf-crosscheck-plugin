@@ -52,6 +52,18 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def turned_digest(digest: str, turns: dict[int, int]) -> str:
+    """The key a working copy with pages turned upright is kept under: the original PDF's SHA-256 and the turns, not
+    the turned copy's own (PDFium writes a new random file ID every time it saves, so a copy turned again had another
+    SHA-256, and a reading of a PDF with a sideways scan, stopped or read again, never found what it had kept).
+
+    >>> turned_digest("ab" * 32, {72: 90, 70: 90}) == turned_digest("ab" * 32, {70: 90, 72: 90}) != "ab" * 32
+    True
+    """
+    said = digest + "|turned " + ",".join(f"{page}:{degrees}" for page, degrees in sorted(turns.items()))
+    return hashlib.sha256(said.encode("utf-8")).hexdigest()
+
+
 def prepare(pdf: Path) -> tuple[Path, Path, str]:
     """A new work folder holding a copy of the PDF: (work folder, the copy, the PDF's SHA-256). The original is only
     read, by this copy."""
