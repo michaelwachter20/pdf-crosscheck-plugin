@@ -119,6 +119,74 @@ def nothing_found_means(readings: dict, ocr_engines: set[str]) -> str:
     return BLANK if read else NO_READING
 
 
+# Words on a scanned page that one source alone saw, where OCR engines of two families or more read the page without
+# trouble and found nothing: a blank leaf whose other side shows through. A scanned book's hidden OCR layer, made by
+# whoever scanned it, read that as text, and with nothing to vote against it 14 blank pages of a 228-page book were
+# written out as 4,800 words of gibberish ("SA wdiFirwen- oe ons"), not one marked; one OCR engine did the same on a
+# sticker inside the back cover. Two sources seeing words (the layer and an engine) still stand: faint print, not
+# show-through.
+EMPTY_FAMILIES = 2
+SHOW_THROUGH = ("A blank page: the OCR engines found nothing on it. {words} word{s} found only in {who} (most likely "
+                "print showing through from the other side) {were} left out.")
+
+
+def show_through(who: str, words: int) -> str:
+    """The note on a page lone_reading emptied.
+
+    >>> show_through("the PDF's own text", 327)
+    "A blank page: the OCR engines found nothing on it. 327 words found only in the PDF's own hidden text (most \
+likely print showing through from the other side) were left out."
+    >>> show_through("pdfcraft-ocr", 1).split(". ", 1)[1]
+    "1 word found only in pdfcraft-ocr's reading (most likely print showing through from the other side) was left out."
+    """
+    return SHOW_THROUGH.format(words=words, s="" if words == 1 else "s", were="was" if words == 1 else "were",
+                               who="the PDF's own hidden text" if who == OWN_TEXT else f"{who}'s reading")
+
+
+def lone_reading(readings: dict, ocr_layer: bool, engines: dict | None = None) -> tuple[str, int] | None:
+    """Who alone saw words on a scanned page, and how many, when OCR engines of EMPTY_FAMILIES families or more read it
+    without trouble and found nothing; else None.
+
+    >>> from types import SimpleNamespace as Engine
+    >>> from pdf_crosscheck.model import PageReading, Word
+    >>> engines = {"tesseract": Engine(kind="ocr", family="tesseract"), "onnxtr": Engine(kind="ocr", family="doctr"),
+    ...            "rapidocr": Engine(kind="ocr", family="paddle"),
+    ...            "pdfplumber": Engine(kind="text", family="pdfminer")}
+    >>> ghost = [Word("SA", (40, 20, 52, 29)), Word("wdiFirwen-", (60, 20, 110, 29))]
+    >>> blank = {"tesseract": PageReading(216, 612, 792), "onnxtr": PageReading(216, 612, 792)}
+    >>> lone_reading({**blank, "pdfplumber": PageReading(216, 612, 792, ghost)}, True, engines)
+    ("the PDF's own text", 2)
+    >>> lone_reading({**blank, "rapidocr": PageReading(227, 612, 792, ghost)}, False, engines)
+    ('rapidocr', 2)
+
+    Two sources seeing words, or only one OCR family finding nothing, and the words stand:
+
+    >>> faint = {"rapidocr": PageReading(1, 612, 792, ghost), "pdfplumber": PageReading(1, 612, 792, ghost)}
+    >>> lone_reading({**blank, **faint}, True, engines) is None
+    True
+    >>> lone_reading({"tesseract": PageReading(1, 612, 792), "pdfplumber": PageReading(1, 612, 792, ghost)}, True,
+    ...              engines) is None
+    True
+
+    An engine that failed on the page found nothing, but didn't read it:
+
+    >>> lone_reading({"tesseract": PageReading(1, 612, 792), "onnxtr": PageReading(1, 612, 792, note="it timed out"),
+    ...               "pdfplumber": PageReading(1, 612, 792, ghost)}, True, engines) is None
+    True
+    """
+    engines = ENGINES if engines is None else engines
+    ocr = {e: r for e, r in readings.items() if e in engines and engines[e].kind == "ocr" and not r.note}
+    saw = {e: len(r.words) for e, r in ocr.items() if r.words}
+    layer = lead_layer(readings) if ocr_layer else None
+    if layer:
+        saw[OWN_TEXT] = len(readings[layer].words)
+    empty = ({engines[e].family for e, r in ocr.items() if not r.words}
+             - {engines[e].family for e in saw if e in engines})
+    if len(saw) == 1 and len(empty) >= EMPTY_FAMILIES:
+        return next(iter(saw.items()))
+    return None
+
+
 @dataclass
 class PageDoc:
     page: int
@@ -901,9 +969,13 @@ def _figures(info: PageInfo, elements: list[Element], picture_tokens: list[list[
 def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[Flag], body: float) -> PageDoc:
     readings: dict[str, PageReading] = {e: r.page(info.page) for e, r in results.items() if r.page(info.page)}
     stats = PageDoc(info.page, info.kind, [], {})
+    scan = info.kind == "scan"
+    alone = lone_reading(readings, info.ocr_layer) if scan else None
+    if alone:
+        stats.notes.append(show_through(*alone))
+        return stats
     tables = page_tables(readings, info, flags)
     grids = [t for t, _f in tables]
-    scan = info.kind == "scan"
     kind = "scan" if scan else info.kind
     # The text region: every word not on one of the pictures, and not turned (read after the body, below).
     off_pictures = {e: [w for w in r.words if not any(inside(w.center, b, 2.0) for b in info.pictures)]

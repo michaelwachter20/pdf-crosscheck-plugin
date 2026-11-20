@@ -54,6 +54,13 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   had read it and found nothing. A scanned page the OCR engines read without trouble and found nothing on is now "A
   blank page"; "No engine could read this page", which makes the reading end with an error, is left for a page none
   could read (no OCR engine, or each one failed on it).
+- **Show-through on a blank page isn't text.** The same book has 14 more blank leaves whose other side shows through
+  faintly. Its hidden OCR layer, made by whoever scanned it, had read that as text; every OCR engine read those pages
+  and found nothing, so the layer stood alone and about 4,800 words of gibberish were written out ("SA wdiFirwen- oe
+  ons"), none of it marked. One OCR engine did the same on a sticker inside the back cover. Words on a scanned page
+  that only one source saw (the hidden layer, or one engine), where OCR engines of two families or more read it and
+  found nothing, are now left out: the page says it's blank and how many words were left out, and whose they were.
+  Two sources seeing words still stand (faint print).
 - **A PDF with pages turned upright finds what it kept.** Readings are kept by the working copy's SHA-256, taken
   after sideways pages are turned; PDFium writes a new random file ID each time it saves, so a PDF with a sideways
   scan never found its kept readings: read again, or after a stop, it read everything anew (3 hours for a book's AI

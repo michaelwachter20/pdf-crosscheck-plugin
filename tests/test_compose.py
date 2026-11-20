@@ -147,6 +147,37 @@ class TurnedTextTest(unittest.TestCase):
         self.assertEqual([t.text for t in figures[0].caption], ["Figure", "2"])
 
 
+class ShowThroughTest(unittest.TestCase):
+    """A blank leaf of a scanned book: the print on its other side shows through, faintly. The book's old hidden OCR
+    layer read it as gibberish; every OCR engine read the page and found nothing."""
+
+    def compose(self, **readers):
+        info = PageInfo(216, 612, 792, "scan", 0, 0.0, ocr_layer=True)
+
+        def placed(words):
+            return [Word(w, (72 + 60 * n, 100, 120 + 60 * n, 110)) for n, w in enumerate(words.split())]
+
+        results = {e: EngineResult(e, "1", [PageReading(216, 612, 792, placed(said))]) for e, said in readers.items()}
+        return compose.compose(results, [info], "", "made-up.pdf").pages[0]
+
+    def test_words_only_the_hidden_layer_saw_are_left_out(self):
+        page = self.compose(pdfplumber="SA wdiFirwen- oe ons", pymupdf="SA wdiFirwen- oe ons", tesseract="",
+                            onnxtr="", rapidocr="")
+        self.assertEqual(page.elements, [])
+        self.assertEqual(page.notes, [compose.show_through(compose.OWN_TEXT, 4)])
+        self.assertNotIn(compose.NO_READING, page.notes, "read, and blank: the reading is complete")
+
+    def test_one_ocr_engine_alone_is_left_out_too(self):
+        page = self.compose(tesseract="", onnxtr="", rapidocr="ve T OG S W MA")
+        self.assertEqual(page.elements, [])
+        self.assertIn("rapidocr's reading", page.notes[0])
+
+    def test_faint_print_two_sources_saw_stays(self):
+        page = self.compose(pdfplumber="silt fence", tesseract="", onnxtr="", rapidocr="silt fence")
+        self.assertEqual([t.text for e in page.elements for t in e.tokens], ["silt", "fence"])
+        self.assertEqual(page.notes, [])
+
+
 class SameEveryTimeTest(unittest.TestCase):
     def test_reading_doesnt_depend_on_which_engine_finished_first(self):
         """Two readers spell a word two ways that tie on everything (the lead reader read it a third way): the same
