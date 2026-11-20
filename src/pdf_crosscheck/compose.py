@@ -119,72 +119,104 @@ def nothing_found_means(readings: dict, ocr_engines: set[str]) -> str:
     return BLANK if read else NO_READING
 
 
-# Words on a scanned page that one source alone saw, where OCR engines of two families or more read the page without
-# trouble and found nothing: a blank leaf whose other side shows through. A scanned book's hidden OCR layer, made by
-# whoever scanned it, read that as text, and with nothing to vote against it 14 blank pages of a 228-page book were
-# written out as 4,800 words of gibberish ("SA wdiFirwen- oe ons"), not one marked; one OCR engine did the same on a
-# sticker inside the back cover. Two sources seeing words (the layer and an engine) still stand: faint print, not
-# show-through.
+# Words on a scanned page that no two readers agree on, where OCR engines of two families or more read it without
+# trouble and found nothing: a blank leaf whose other side shows through, or marks on the paper. A scanned book's hidden
+# OCR layer, made by whoever scanned it, read show-through as text, and with nothing to vote against it 15 blank pages
+# of a 228-page book were written out as 4,800 words of gibberish ("SA wdiFirwen- oe ons"), not one marked. One OCR
+# engine reading a speck there as "P" isn't someone agreeing; two readers agreeing on more than half of what the
+# shorter one found (faint print, a lone page number) still stand.
 EMPTY_FAMILIES = 2
-SHOW_THROUGH = ("A blank page: the OCR engines found nothing on it. {words} word{s} found only in {who} (most likely "
-                "print showing through from the other side) {were} left out.")
+SHOW_THROUGH = ("A blank page: the OCR engines found nothing on it. {words} word{s} only {who} had, which no other "
+                "reader agreed with (most likely print showing through from the other side, or marks on the paper), "
+                "{were} left out.")
+_NOT_LETTER = re.compile(r"[^0-9a-z]")
 
 
 def show_through(who: str, words: int) -> str:
-    """The note on a page lone_reading emptied.
+    """The note on a page unagreed_page emptied.
 
-    >>> show_through("the PDF's own text", 327)
-    "A blank page: the OCR engines found nothing on it. 327 words found only in the PDF's own hidden text (most \
-likely print showing through from the other side) were left out."
-    >>> show_through("pdfcraft-ocr", 1).split(". ", 1)[1]
-    "1 word found only in pdfcraft-ocr's reading (most likely print showing through from the other side) was left out."
+    >>> show_through("the PDF's own text", 327)[51:]
+    "327 words only the PDF's own hidden text had, which no other reader agreed with (most likely print showing \
+through from the other side, or marks on the paper), were left out."
+    >>> show_through("pdfcraft-ocr", 1)[51:96]
+    "1 word only pdfcraft-ocr's reading had, which"
     """
     return SHOW_THROUGH.format(words=words, s="" if words == 1 else "s", were="was" if words == 1 else "were",
                                who="the PDF's own hidden text" if who == OWN_TEXT else f"{who}'s reading")
 
 
-def lone_reading(readings: dict, ocr_layer: bool, engines: dict | None = None) -> tuple[str, int] | None:
-    """Who alone saw words on a scanned page, and how many, when OCR engines of EMPTY_FAMILIES families or more read it
-    without trouble and found nothing; else None.
+def _mark(text: str) -> str:
+    """A word as letters and digits only; empty for a stray mark or a single letter (a speck read as "P").
+
+    >>> [_mark(t) for t in ("Fig.", "P", "7", "-")]
+    ['fig', '', '7', '']
+    """
+    said = _NOT_LETTER.sub("", text.lower())
+    return said if len(said) > 1 or said.isdigit() else ""
+
+
+def _agree(a: list[Word], b: list[Word]) -> bool:
+    """More than half the shorter reading's words are in the longer one, the same word in the same place (show-through
+    read two ways shares a short word now and then, but not where it is)."""
+    short, long = sorted((a, b), key=len)
+    same = sum(1 for w in short if any(_mark(v.text) == _mark(w.text) and (
+        not (v.box and w.box) or inside(w.center, v.box, 2.0) or inside(v.center, w.box, 2.0)) for v in long))
+    return bool(short) and same * 2 > len(short)
+
+
+def unagreed_page(readings: dict, ocr_layer: bool, engines: dict | None = None) -> tuple[str, int] | None:
+    """On a scanned page OCR engines of EMPTY_FAMILIES families or more read without trouble and found nothing on, and
+    whose other readers found words no two of them agree on: the reader that found the most, and how many it found.
+    Else None.
 
     >>> from types import SimpleNamespace as Engine
     >>> from pdf_crosscheck.model import PageReading, Word
     >>> engines = {"tesseract": Engine(kind="ocr", family="tesseract"), "onnxtr": Engine(kind="ocr", family="doctr"),
     ...            "rapidocr": Engine(kind="ocr", family="paddle"),
     ...            "pdfplumber": Engine(kind="text", family="pdfminer")}
-    >>> ghost = [Word("SA", (40, 20, 52, 29)), Word("wdiFirwen-", (60, 20, 110, 29))]
-    >>> blank = {"tesseract": PageReading(216, 612, 792), "onnxtr": PageReading(216, 612, 792)}
-    >>> lone_reading({**blank, "pdfplumber": PageReading(216, 612, 792, ghost)}, True, engines)
-    ("the PDF's own text", 2)
-    >>> lone_reading({**blank, "rapidocr": PageReading(227, 612, 792, ghost)}, False, engines)
-    ('rapidocr', 2)
+    >>> def read(said, note=""):
+    ...     return PageReading(216, 612, 792, [Word(w, (40, 20, 52, 29)) for w in said.split()], note=note)
+    >>> blank = {"tesseract": read(""), "onnxtr": read("")}
+    >>> unagreed_page({**blank, "pdfplumber": read("SA wdiFirwen- oe ons")}, True, engines)
+    ("the PDF's own text", 4)
+    >>> unagreed_page({**blank, "rapidocr": read("ve T OG S W MA")}, False, engines)
+    ('rapidocr', 6)
 
-    Two sources seeing words, or only one OCR family finding nothing, and the words stand:
+    A speck one OCR engine read as a letter, or scraps that don't match, aren't agreeing:
 
-    >>> faint = {"rapidocr": PageReading(1, 612, 792, ghost), "pdfplumber": PageReading(1, 612, 792, ghost)}
-    >>> lone_reading({**blank, **faint}, True, engines) is None
-    True
-    >>> lone_reading({"tesseract": PageReading(1, 612, 792), "pdfplumber": PageReading(1, 612, 792, ghost)}, True,
-    ...              engines) is None
-    True
+    >>> unagreed_page({"tesseract": read("ss co ewan ana"), "onnxtr": read("P"), "rapidocr": read(""),
+    ...                "pdfplumber": read("SA wdiFirwen- oe ons an a a st teh")}, True, engines)
+    ("the PDF's own text", 9)
+
+    Two readers agreeing, faint print or a lone page number, stand; so does a page only one OCR family found empty:
+
+    >>> unagreed_page({**blank, "rapidocr": read("silt fence"), "pdfplumber": read("silt fence")}, True, engines)
+    >>> unagreed_page({**blank, "rapidocr": read("42"), "pdfplumber": read("42")}, True, engines)
+    >>> unagreed_page({"tesseract": read(""), "pdfplumber": read("SA wdiFirwen-")}, True, engines)
 
     An engine that failed on the page found nothing, but didn't read it:
 
-    >>> lone_reading({"tesseract": PageReading(1, 612, 792), "onnxtr": PageReading(1, 612, 792, note="it timed out"),
-    ...               "pdfplumber": PageReading(1, 612, 792, ghost)}, True, engines) is None
-    True
+    >>> unagreed_page({"tesseract": read(""), "onnxtr": read("", note="it timed out"),
+    ...                "pdfplumber": read("SA wdiFirwen-")}, True, engines)
     """
     engines = ENGINES if engines is None else engines
-    ocr = {e: r for e, r in readings.items() if e in engines and engines[e].kind == "ocr" and not r.note}
-    saw = {e: len(r.words) for e, r in ocr.items() if r.words}
+    ocr = {e: r.words for e, r in readings.items() if e in engines and engines[e].kind == "ocr" and not r.note}
+    found = {e: words for e, words in ocr.items() if words}
     layer = lead_layer(readings) if ocr_layer else None
     if layer:
-        saw[OWN_TEXT] = len(readings[layer].words)
-    empty = ({engines[e].family for e, r in ocr.items() if not r.words}
-             - {engines[e].family for e in saw if e in engines})
-    if len(saw) == 1 and len(empty) >= EMPTY_FAMILIES:
-        return next(iter(saw.items()))
-    return None
+        found[OWN_TEXT] = readings[layer].words
+    if not found:
+        return None
+    marks = {name: [w for w in words if _mark(w.text)] for name, words in found.items()}
+    empty = ({engines[e].family for e in ocr if not marks.get(e)}
+             - {engines[e].family for e in found if e in engines and marks[e]})
+    if len(empty) < EMPTY_FAMILIES:
+        return None
+    names = sorted(found)
+    if any(_agree(marks[a], marks[b]) for i, a in enumerate(names) for b in names[i + 1:]):
+        return None
+    most = max(names, key=lambda name: len(found[name]))
+    return most, len(found[most])
 
 
 @dataclass
@@ -970,7 +1002,7 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
     readings: dict[str, PageReading] = {e: r.page(info.page) for e, r in results.items() if r.page(info.page)}
     stats = PageDoc(info.page, info.kind, [], {})
     scan = info.kind == "scan"
-    alone = lone_reading(readings, info.ocr_layer) if scan else None
+    alone = unagreed_page(readings, info.ocr_layer) if scan else None
     if alone:
         stats.notes.append(show_through(*alone))
         return stats

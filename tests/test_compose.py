@@ -167,6 +167,12 @@ class ShowThroughTest(unittest.TestCase):
         self.assertEqual(page.notes, [compose.show_through(compose.OWN_TEXT, 4)])
         self.assertNotIn(compose.NO_READING, page.notes, "read, and blank: the reading is complete")
 
+    def test_a_speck_one_ocr_engine_read_doesnt_save_them(self):
+        page = self.compose(pdfplumber="SA wdiFirwen- oe ons", **{"pdfcraft-ocr": "F"}, tesseract="", onnxtr="",
+                            rapidocr="")
+        self.assertEqual(page.elements, [])
+        self.assertEqual(page.notes, [compose.show_through(compose.OWN_TEXT, 4)])
+
     def test_one_ocr_engine_alone_is_left_out_too(self):
         page = self.compose(tesseract="", onnxtr="", rapidocr="ve T OG S W MA")
         self.assertEqual(page.elements, [])
