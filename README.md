@@ -43,8 +43,9 @@ costs nothing).
    each is matched against the reader that gives the page its structure.
 4. **Each piece is voted on.** Readers built on the same engine vote once, as a *family* (pdfplumber is built on
    pdfminer, so they're one vote). On a text page the text-layer readers carry the vote and OCR counts lightly: it
-   can't outvote a clean text layer, but it decides when the text layer is broken. On a scan only OCR votes. Spacing
-   differences don't count (`12 + 50` is `12+50`).
+   can't outvote a clean text layer, but it decides when the text layer is broken. Where a text reader shows a glyph
+   with no character behind it (`(cid:29)`, `/H20841`), the text layer is broken in that spot and OCR decides there.
+   On a scan only OCR votes. Spacing differences don't count (`12 + 50` is `12+50`).
 5. **Important words need a stronger majority**: anything with a digit (stations, elevations, sizes, RFI numbers,
    dates), units and signs, and words like *not*, *shall*, *min*. With two families they must agree; with three, one
    dissent is marked; with four or more, one odd reading is outvoted.

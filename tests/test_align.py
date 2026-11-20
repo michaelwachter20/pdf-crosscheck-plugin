@@ -4,13 +4,13 @@ import setup_path  # noqa: F401 - the package in src/, without installing
 import doctest
 import unittest
 
-from pdf_crosscheck import align, compose, model, pdfinfo, tokens
+from pdf_crosscheck import align, compose, machine, model, pdfinfo, runner, tokens
 from pdf_crosscheck.align import Voter, vote
 from pdf_crosscheck.engines import render, tesseract
 
 
 def load_tests(loader, tests, ignore):
-    for module in (align, compose, model, pdfinfo, tokens, tesseract, render):
+    for module in (align, compose, machine, model, pdfinfo, runner, tokens, tesseract, render):
         tests.addTests(doctest.DocTestSuite(module))
     return tests
 

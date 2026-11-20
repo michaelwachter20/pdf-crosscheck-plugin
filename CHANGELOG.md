@@ -32,6 +32,18 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
 - **xpdf's pdftotext isn't taken for Poppler's.** Git for Windows puts xpdf's `pdftotext` on PATH; it has no
   `-bbox-layout`, so the Poppler engine failed on every PDF (exit 99) and the installer, finding "Poppler", never
   fetched it. Only a `pdftotext -v` that says Poppler counts.
+- **A glyph with no character no longer wins the vote.** In a surveying textbook the bars of an absolute value
+  (`|-0.223|`) have no character in the text layer: pdfplumber and pdfminer write `(cid:29)`, pypdf `/H20841`, the
+  others leave them out. Four OCR engines read the bars, but `(cid:29)-0.223(cid:29)` went into the Markdown with 16 %
+  of the vote. Such a placeholder now marks the spot as broken: the OCR readings decide there when two or more OCR
+  families read it, otherwise only the readers showing a placeholder step back. Still marked when OCR disagrees.
+- **The AI models get time to load.** A worker process was stopped after 120 seconds plus four times its pages'
+  reading time: Docling on 4 pages had 248 seconds, less than it takes to load its models, so a short reading lost
+  it. An AI model (`heavy`) now has 10 minutes more.
+- **Any video card is found, with its memory.** The engines page looked only for an NVIDIA card (through
+  `nvidia-smi`), so a computer with an AMD card said "no NVIDIA graphics card". Every card is now read from the
+  registry, where its driver writes its name and memory, whatever the maker: `Video card  AMD Radeon RX 5700 XT,
+  8.0 GB of video memory`. The engines still read on the processor; this only says what the computer has.
 - **A tool of its own for the PDFs you choose.** Project Analyzer no longer reads a job's scanned pages through the
   plug-in (its `pdf_reader` capability is gone): its page **Read PDFs thoroughly** takes one or several PDFs (a field
   of kind `files`; Browse picks several at once) and writes a Markdown copy of each. `read A.pdf B.pdf ...` reads them

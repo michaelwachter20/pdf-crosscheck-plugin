@@ -78,6 +78,54 @@ class OcrCheckTest(unittest.TestCase):
         self.assertFalse(any(s.flagged for s in segs))
 
 
+class PlaceholderTest(unittest.TestCase):
+    """Page 177 of a surveying book: an absolute value whose bars have no character in the text layer."""
+
+    def readers(self, picture=("| -0.223 | /827.329",) * 3):
+        return (Voter("pdfplumber", "pdfminer", 1.0, "only (cid:29)-0.223(cid:29) 827.329 or".split()),
+                [Voter("pypdf", "pypdf", 1.0, "only /H20841 -0.223 /H20841 >827.329 or".split()),
+                 Voter("opendataloader", "opendataloader", 1.0, "only -0.223 >827.329 or".split()),
+                 *[Voter(e, e, 0.3, f"only {text} or".split(), ocr=True)
+                   for e, text in zip(("tesseract", "windows-ocr", "rapidocr"), picture)]])
+
+    def test_ocr_decides_where_the_text_layer_has_no_character(self):
+        pivot, others = self.readers()
+        segs = vote(pivot, others)
+        written = " ".join(w for s in segs for w in s.chosen)
+        self.assertNotIn("(cid:", written)
+        self.assertNotIn("/H20841", written)
+        self.assertEqual(written, "only | -0.223 | /827.329 or", "the OCR readings, which saw the bars, decide")
+        place = next(s for s in segs if "-0.223" in s.chosen)
+        self.assertEqual(place.readings["pdfplumber"], "(cid:29)-0.223(cid:29) 827.329", "the review shows them all")
+
+    def test_ocr_that_disagrees_there_is_still_marked(self):
+        pivot, others = self.readers(("| -0.223 | /827.329", "-0.2231/827.329", "| -0.223 /827.329"))
+        segs = vote(pivot, others)
+        self.assertNotIn("(cid:", " ".join(w for s in segs for w in s.chosen))
+        self.assertTrue(any(s.flagged for s in segs))
+
+    def test_a_long_stretch_voted_again_still_knows_its_ocr(self):
+        """Page 328: a stacked equation every reader read differently, so the stretch is voted on again inside."""
+        tail = "area = 272,588 ft2 say"
+        segs = vote(Voter("pdfplumber", "pdfminer", 1.0, f"is (cid:29)1,044,861 - 499,684(cid:29) {tail} 272,600".split()),
+                    [Voter("pypdf", "pypdf", 1.0, f"is /H20841 1,044,861 - 499,684 /H20841 2 {tail} 272,600".split()),
+                     Voter("pypdfium2", "pdfium", 1.0, f"is 1,044,861 - 499,684 = {tail} 272,600".split()),
+                     Voter("pymupdf", "mupdf", 1.0, f"is 1,044,861 2 - 499,684 {tail} 272,600".split()),
+                     *[Voter(e, e, 0.3, f"is |1,044,861 - 499,684| {text} 272,600".split(), ocr=True)
+                       for e, text in (("tesseract", "5 5 area = 5 = 272,588 ft~ (say"),
+                                       ("windows-ocr", "area = 272,588 ft2 (say"),
+                                       ("rapidocr", "area = = 272,588 ft2 (say"))]])
+        written = " ".join(w for s in segs for w in s.chosen)
+        self.assertIn("|1,044,861 - 499,684|", written, "the bars the OCR engines saw")
+        self.assertNotIn("(cid:", written)
+
+    def test_without_ocr_only_the_placeholder_steps_back(self):
+        segs = vote(Voter("pdfplumber", "pdfminer", 1.0, "only (cid:29)-0.223(cid:29) or".split()),
+                    [Voter("pypdf", "pypdf", 1.0, "only /H20841 -0.223 /H20841 or".split()),
+                     Voter("opendataloader", "opendataloader", 1.0, "only -0.223 or".split())])
+        self.assertEqual(" ".join(w for s in segs for w in s.chosen), "only -0.223 or")
+
+
 class TurnedTextTest(unittest.TestCase):
     def test_turned_words_read_apart_and_never_a_caption(self):
         """A note up the margin of a page with a picture: its words leave the lines, read bottom to top, and the

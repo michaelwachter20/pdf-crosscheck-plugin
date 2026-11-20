@@ -105,12 +105,29 @@ def cap_for(engine: Engine, free: float) -> float:
     return round(min(max(engine.min_free_gb * 2.5, (free or 4.0) - MARGIN_GB), max(total - 1.0, 1.0)), 2)
 
 
+START_SECONDS = 120         # time any engine's process may take to start, before it reads a page
+LOAD_SECONDS = 600          # ... and more for an AI model (`heavy`), which loads its models from disk first
+
+
+def time_allowed(engine: Engine, pages: int) -> float:
+    """How long one worker process may take for `pages` pages before it's stopped: four times its speed, with time
+    to start. An AI model takes minutes to load its models before its first page, so a short reading (Docling: 4
+    pages, 8 seconds each) mustn't be stopped while it's still loading.
+
+    >>> time_allowed(Engine("x", "x", "x", "text", "m", seconds_per_page=0.3), 10)
+    132.0
+    >>> time_allowed(Engine("x", "x", "x", "text", "m", seconds_per_page=8, heavy=True), 4)
+    848
+    """
+    return START_SECONDS + (LOAD_SECONDS if engine.heavy else 0) + engine.seconds_per_page * pages * 4
+
+
 def _one_process(engine: Engine, work: Path, copy: Path, pages: list[int], cap: float, threads: int,
                  part: str) -> EngineResult:
     """One worker process for `pages`; never raises."""
     out = work / f"reading-{engine.name}{part}.json"
     out.unlink(missing_ok=True)
-    timeout = 120 + engine.seconds_per_page * len(pages) * 4
+    timeout = time_allowed(engine, len(pages))
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PDF_CROSSCHECK_THREADS": str(threads),
            "PDF_CROSSCHECK_CAP_GB": str(round(cap, 2)),     # an engine may size its own work to it (EasyOCR)
            # The maths libraries set aside working memory for every thread they start: they get the engine's count.

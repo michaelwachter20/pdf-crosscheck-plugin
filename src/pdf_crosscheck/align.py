@@ -40,6 +40,14 @@ to the wrong characters ("(" stored as "1", so "n(n - 1)" reads "n1n - 1" in eve
 or more OCR families read the page's picture and all agree on something the text layer's winner isn't, the place
 is marked (not changed): the review shows both.
 
+**Where the text layer has no character.** A font can have glyphs with nothing behind them in the text layer: pdfminer
+writes "(cid:29)" for one, pypdf the glyph's name ("/H20841"), others a control character or nothing at all. Such a
+placeholder never wins a vote. Where a text reader has one, the text layer is broken in that spot, so the readers
+that silently left the glyph out are no better: the OCR readings decide there, as on a scan, when two or more OCR
+families read words there ("|-0.223|" for an absolute value whose bars had no character). With fewer, only the
+readers showing a placeholder step back. The place is still marked when the OCR readings differ, and the review
+shows every reading.
+
 **Punctuation on words.** For a word without digits, a full stop, comma or quote around it doesn't split the vote
 ("expression," and "expression." are one reading; the most shared spelling is written). A number keeps its marks:
 45' and 45" are different numbers.
@@ -238,9 +246,10 @@ def _revote(segment: Segment, spans: dict, voters: dict[str, Voter], pivot: str)
     longest = max((len(sp[1]) for sp in spans.values()), default=0)
     if longest < REVOTE_WORDS or segment.end - segment.start < 1 or len(spans) < 3:
         return [segment]
+    # Each keeps whether it read the picture: the OCR check and a broken text layer's place depend on it.
     inner_pivot = Voter(pivot, voters[pivot].family, voters[pivot].weight, list(spans[pivot][0]),
-                        list(spans[pivot][1]), voters[pivot].placed)
-    inner = [Voter(e, voters[e].family, voters[e].weight, list(sp[0]), list(sp[1]), voters[e].placed)
+                        list(spans[pivot][1]), voters[pivot].placed, voters[pivot].ocr)
+    inner = [Voter(e, voters[e].family, voters[e].weight, list(sp[0]), list(sp[1]), voters[e].placed, voters[e].ocr)
              for e, sp in spans.items() if e != pivot]
     finer = vote(inner_pivot, inner, depth=1)
     marked = lambda segs: sum(len(s.chosen) or 1 for s in segs if s.flagged)  # noqa: E731
@@ -343,8 +352,40 @@ def _key(words: list[str]) -> str:
     return _GLUE.sub("", "".join(_bare(w) for w in words))
 
 
+_PLACEHOLDER = re.compile(r"\(cid:\d+\)|^/[A-Za-z]{1,4}\d{2,}$|[-�\x00-\x08\x0b\x0e-\x1f\x7f]")
+
+
+def placeholder(words: list[str]) -> bool:
+    """True when a text reader's words here hold a placeholder for a glyph with no character behind it: pdfminer's
+    "(cid:29)", pypdf's glyph name ("/H20841"), a private-use, replacement or control character.
+
+    >>> placeholder(["(cid:29)-0.223(cid:29)"]), placeholder(["/H20841"]), placeholder(["\\x03X"])
+    (True, True, True)
+    >>> placeholder(["/827.329", "1/2", "-0.223", "/km"])
+    False
+    """
+    return any(_PLACEHOLDER.search(w) for w in words)
+
+
+def _without_broken_layer(spans: dict, voters: dict[str, Voter]) -> dict[str, Voter]:
+    """The voters left where the text layer is broken (see the module's description): where a text reader has a
+    placeholder, the text layer has no character for a glyph there, and the readers that left it out are as wrong
+    as the ones that show it. So the OCR readings decide, when two or more OCR families read words here; otherwise
+    only the readers showing a placeholder step back, when someone else read words here."""
+    junk = {e for e, v in voters.items() if not v.ocr and placeholder(spans[e][0])}
+    if not junk:
+        return voters
+    ocr = {e: v for e, v in voters.items() if v.ocr}
+    if len({v.family for e, v in ocr.items() if spans[e][1]}) >= 2:
+        return ocr
+    rest = {e: v for e, v in voters.items() if e not in junk}
+    return rest if any(spans[e][1] for e in rest) else voters
+
+
 def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -> Segment:
     """The vote in one segment: each family's best-weighted member, then the reading with the most weight."""
+    everyone = voters
+    voters = _without_broken_layer(spans, voters)
     best_of_family: dict[str, str] = {}
     for engine, voter in voters.items():
         held = best_of_family.get(voter.family)
@@ -368,7 +409,7 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
     winning_words = next(spans[e][1] for e, k in keys.items() if k == winner)
     moved = [e for e, k in keys.items() if k != winner and not voters[e].placed
              and (_same_words_nearby(voters[e], spans[e][2], spans[e][3], winning_words)
-                  or _same_words_nearby(voters[pivot], a, b, spans[e][1]))]
+                  or _same_words_nearby(everyone[pivot], a, b, spans[e][1]))]
     if moved:
         keys.update({e: winner for e in moved})
         score, winner = tally()
@@ -396,7 +437,7 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
             and familiar(spans[usual][1]) >= max(FAMILIAR_LEAST, FAMILIAR_TIMES * familiar(spans[speaker][1]))
             and not (_GLUE.search(" ".join(spans[usual][1])) and not _GLUE.search(" ".join(spans[speaker][1])))):
         speaker = usual
-    readings = {e: " ".join(spans[e][0]) for e in voters}
+    readings = {e: " ".join(spans[e][0]) for e in everyone}
     # Whether a place holds an important word: on a page with a text layer, by the text layer's readings and the
     # winner (one OCR engine reading "III" as "111" doesn't make it a number); on a scan, by every reading.
     judges = [e for e in best_of_family.values() if not voters[e].ocr] or list(best_of_family.values())

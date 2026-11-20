@@ -249,8 +249,8 @@ def cmd_engines(args) -> int:
     ready = sum(1 for _e, s, _v in rows if s == "ready")
     print(f"PDF CROSSCHECK {__version__}")
     print(RULE)
-    print(f"  This computer   {here.total_gb} GB of memory ({here.free_gb} GB free now), {here.cores} cores, "
-          + (here.gpu if here.gpu else "no NVIDIA graphics card"))
+    print(f"  This computer   {here.total_gb} GB of memory ({here.free_gb} GB free now), {here.cores} cores")
+    print(f"  Video card      {here.gpu or 'none found'}")
     print(f"  Ready           {ready} of {len(rows)} engines")
     waiting = [SHORT.get(e.name, e.title) for e, s, _v in rows if s in ("too big here", "waits for memory")]
     if waiting:
