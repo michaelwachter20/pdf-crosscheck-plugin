@@ -27,6 +27,11 @@ python -m pdf_crosscheck pages "D:\Specs\Elm Street Drainage.pdf"
   agreed; and every disagreement, with the words around it and each engine's reading.
 - **`NAME.json`**: all of it as data, for a program that uses the reading.
 
+While it reads, its workings are in the output folder too, in a hidden `.pdf-crosscheck` folder, so nothing goes to
+C: when the output is on another drive: the PDF's copy and its page pictures (removed at the end), every engine's
+temporary files (removed), and the kept readings (they stay, so reading the same PDF into the same folder again
+costs nothing).
+
 ## How the cross-check works
 
 1. **Each page is sorted** (`pdfinfo.py`): a real text layer, a scan, or text with pictures. A text layer that is mostly

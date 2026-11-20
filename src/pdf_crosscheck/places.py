@@ -1,4 +1,8 @@
-"""Where the engines live, and which Python they're built with.
+"""Where the engines live, which Python they're built with, and where a reading works.
+
+**Where a reading works.** Everything a reading writes besides its Markdown (its work folder with the PDF's copy and
+the page pictures, the kept readings, every engine's temporary files) goes into the output folder's
+`.pdf-crosscheck`, so it's on the output's drive and not C: (reading_places).
 
 **The engines folder.** Everything the installer downloads goes into one folder: the engines' two Pythons
 (`.venv-engines` for the light engines, `.venv-torch` for the PyTorch ones), `tools\\` (Poppler, a Java runtime, the
@@ -20,11 +24,13 @@ the running Python is another version. The plug-in's own Python only runs the co
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -96,6 +102,58 @@ def choose_home(folder: Path) -> Path:
     _setting().parent.mkdir(parents=True, exist_ok=True)
     _setting().write_text(str(target) + "\n", encoding="utf-8")
     return target
+
+
+# --- where a reading works ----------------------------------------------------------------------------------------
+
+READING = ".pdf-crosscheck"     # in the output folder: a reading's work, kept readings and temporary files
+
+
+def reading_cache(out: Path) -> Path:
+    """Where readings are kept (by the PDF's fingerprint, so reading it again costs nothing): PDF_CROSSCHECK_CACHE,
+    else the output folder's .pdf-crosscheck\\cache."""
+    return Path(os.environ.get("PDF_CROSSCHECK_CACHE") or Path(out) / READING / "cache")
+
+
+def _hide(folder: Path) -> None:
+    """Mark the folder hidden, so the output folder shows the Markdown files and not the reading's workings."""
+    try:
+        import ctypes
+
+        attributes = ctypes.windll.kernel32.GetFileAttributesW(str(folder))
+        if attributes != -1:
+            ctypes.windll.kernel32.SetFileAttributesW(str(folder), attributes | 0x2)   # FILE_ATTRIBUTE_HIDDEN
+    except (AttributeError, OSError):
+        pass                                                                        # not Windows: a dot folder
+
+
+@contextlib.contextmanager
+def reading_places(out: Path):
+    """While a reading runs, everything it writes besides its Markdown is in the output folder's .pdf-crosscheck, on
+    the output's drive, not C:: its work folder (runner.prepare makes it in the temporary folder), the kept
+    readings (runner.cache_folder reads PDF_CROSSCHECK_CACHE), and the temporary files of every program it starts
+    (Tesseract, OCRmyPDF, Java, Node, the AI libraries all follow TEMP and TMP; Camelot's matplotlib its own
+    folder). Put back as they were after, and the temporary files removed; the kept readings stay."""
+    base = Path(out) / READING
+    temp = base / "temp"
+    temp.mkdir(parents=True, exist_ok=True)
+    _hide(base)
+    names = ("TEMP", "TMP", "PDF_CROSSCHECK_CACHE", "MPLCONFIGDIR")
+    saved = {name: os.environ.get(name) for name in names}
+    saved_tempdir = tempfile.tempdir
+    os.environ["PDF_CROSSCHECK_CACHE"] = str(reading_cache(out))
+    os.environ.update(TEMP=str(temp), TMP=str(temp), MPLCONFIGDIR=str(base / "matplotlib"))
+    tempfile.tempdir = str(temp)
+    try:
+        yield base
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        tempfile.tempdir = saved_tempdir
+        shutil.rmtree(temp, ignore_errors=True)
 
 
 def python_in(folder: str) -> Path:

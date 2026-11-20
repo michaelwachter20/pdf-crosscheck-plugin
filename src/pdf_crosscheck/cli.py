@@ -33,7 +33,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import __version__, compose, machine, markdown, pdfinfo, plan, runner
+from . import __version__, compose, machine, markdown, pdfinfo, places, plan, runner
 from .engines import AI_MODELS, DEFAULT, ENGINES, check_all
 from .model import EngineResult
 
@@ -94,6 +94,15 @@ def _read_one(pdf: Path, args, stem: str) -> int:
         print(f"The output folder {out} is the PDF's own folder or inside it. Choose another folder: nothing is ever "
               "written next to the PDF (it may be in a job folder).")
         return 1
+    # Everything the reading writes besides the Markdown goes into the output folder's .pdf-crosscheck: the work
+    # folder (the PDF's copy, the page pictures), the kept readings, and every engine's temporary files. Before, they
+    # went to %TEMP% and %LOCALAPPDATA%, on C:, whatever drive the output was on (a 961-page book: about 1 GB).
+    with places.reading_places(out):
+        return _read_into(pdf, args, stem, out)
+
+
+def _read_into(pdf: Path, args, stem: str, out: Path) -> int:
+    """The reading itself, its work kept in the output folder (_read_one)."""
     # The engines named, else the default list; the AI models only when they're named or asked for (--ai, which adds
     # them to either: the window's tick and its "Engines to use" boxes can both be used).
     wanted = [e.strip() for e in args.engines.split(",")] if args.engines else list(DEFAULT)
@@ -338,7 +347,7 @@ def cmd_bench(args) -> int:
         digest = runner.sha256(pdf)[:24]
         engine_words = {}
         for name in data.get("engines", {}):
-            kept = sorted(runner.cache_folder().glob(f"{digest}-{name}-*.json"), key=lambda f: f.stat().st_mtime)
+            kept = sorted(places.reading_cache(out).glob(f"{digest}-{name}-*.json"), key=lambda f: f.stat().st_mtime)
             if kept:
                 reading = json.loads(kept[-1].read_text(encoding="utf-8"))
                 engine_words[name] = [w["text"] for page in reading.get("pages", []) for w in page.get("words", [])]

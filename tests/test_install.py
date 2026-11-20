@@ -113,6 +113,50 @@ class InstallTest(unittest.TestCase):
             engines._checked.clear()
             engines._checked.update(saved)
 
+    def test_a_reading_works_in_the_output_folder_not_on_c(self):
+        """The work folder (the PDF's copy, the page pictures), the kept readings and the engines' temporary files are
+        in the output folder's .pdf-crosscheck, not %TEMP% and %LOCALAPPDATA% on C:. After the reading the temporary
+        files and the work folder are gone, the kept readings stay, and TEMP is as it was."""
+        import os
+        import tempfile
+        from unittest import mock
+
+        import makepdf
+        from pdf_crosscheck import engines, places, runner
+
+        basic = {"pdfplumber", "pdfminer", "pypdfium2"}
+        saved = dict(engines._checked)
+        engines._checked.update({n: (n in basic, "test" if n in basic else "missing") for n in engines.ENGINES})
+        made: list[Path] = []
+        real_prepare = runner.prepare
+
+        def prepare(pdf):
+            work, copy, digest = real_prepare(pdf)
+            made.append(work)
+            return work, copy, digest
+
+        try:
+            with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ), \
+                    mock.patch.object(runner, "prepare", prepare):
+                os.environ.pop("PDF_CROSSCHECK_CACHE", None)
+                temp_before, tempdir_before = os.environ.get("TEMP"), tempfile.tempdir
+                (Path(home) / "in").mkdir()
+                pdf, _t, _p = makepdf.elm_street(Path(home) / "in" / "elm.pdf")
+                out = Path(home) / "out"
+                with contextlib.redirect_stdout(io.StringIO()):
+                    code = cli.main(["read", str(pdf), "--out", str(out)])
+                self.assertEqual(code, 0)
+                self.assertTrue((out / "elm.md").is_file())
+                self.assertTrue(made and (out / places.READING) in made[0].parents, made)
+                self.assertFalse(made[0].exists(), "the work folder is removed")
+                self.assertTrue(list((out / places.READING / "cache").glob("*.json")), "the readings are kept there")
+                self.assertFalse((out / places.READING / "temp").exists(), "the temporary files are removed")
+                self.assertEqual((os.environ.get("TEMP"), tempfile.tempdir), (temp_before, tempdir_before))
+                self.assertNotIn("PDF_CROSSCHECK_CACHE", os.environ)
+        finally:
+            engines._checked.clear()
+            engines._checked.update(saved)
+
     def test_models_stay_in_the_engines_folder(self):
         from pdf_crosscheck.engines import HOME, docling_engines, more_ocr, torch_engines
 

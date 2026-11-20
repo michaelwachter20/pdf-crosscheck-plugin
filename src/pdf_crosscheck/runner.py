@@ -1,7 +1,8 @@
 """Running one engine: in processes of its own (worker.py), in its own Python, under a memory cap (limits.py), with
 a cache so a reading stopped half way, or the same PDF read again, doesn't make an engine read pages twice.
 
-The work folder (in the temporary folder) holds a copy of the PDF, which is all any engine ever opens, the page
+The work folder (in the temporary folder, which during a reading is the output folder's .pdf-crosscheck\temp:
+places.reading_places) holds a copy of the PDF, which is all any engine ever opens, the page
 renders the OCR engines share, and each engine's reading. The original PDF is opened once, to be copied.
 
 A `split` engine (one page at a time, single-threaded: Tesseract, Windows OCR) can be given several processes: the
@@ -36,6 +37,8 @@ _pages_lock = threading.Lock()
 
 
 def cache_folder() -> Path:
+    """Where readings are kept: PDF_CROSSCHECK_CACHE, which a reading sets to its output folder's
+    .pdf-crosscheck\\cache (places.reading_places); else, outside a reading, the old place in the user's profile."""
     base = os.environ.get("PDF_CROSSCHECK_CACHE") or str(
         Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "pdf-crosscheck-plugin" / "cache")
     return Path(base)

@@ -24,6 +24,11 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   folder are now the engines folder's `.install`, emptied once everything is in (kept after a failure, so trying
   again doesn't download it all again). The install's lines also reach the window again after `--to`: the fresh
   process it starts wrote to a hidden console.
+- **A reading works in its output folder, not on C:.** Its work folder (the PDF's copy, the page pictures: about
+  0.4 MB a page), the kept readings and the temporary files of every program it starts (Tesseract, OCRmyPDF, Java,
+  Node, the AI libraries) went to `%TEMP%` and `%LOCALAPPDATA%`, on C:, whatever drive the Markdown went to. They're
+  now in the output folder's hidden `.pdf-crosscheck` folder; the work and temporary files are removed when the
+  reading ends, the kept readings stay (`--again` reads anew).
 - **xpdf's pdftotext isn't taken for Poppler's.** Git for Windows puts xpdf's `pdftotext` on PATH; it has no
   `-bbox-layout`, so the Poppler engine failed on every PDF (exit 99) and the installer, finding "Poppler", never
   fetched it. Only a `pdftotext -v` that says Poppler counts.

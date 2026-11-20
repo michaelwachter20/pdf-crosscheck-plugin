@@ -14,7 +14,7 @@
        {"name": "pdf", "label": "The PDFs", "kind": "files", "required": true,
         "help": "Browse picks one or several at once; one per line. Each becomes its own .md."},
        {"option": "--out", "label": "Where the Markdown goes", "kind": "folder",
-        "help": "Empty: Documents\\PDF Crosscheck. Not a PDF's own folder."},
+        "help": "Empty: Documents\\PDF Crosscheck. Not a PDF's own folder. The reading's working files go here too (a hidden .pdf-crosscheck folder), on this folder's drive."},
        {"option": "--pages", "label": "Only these pages", "kind": "text", "more": true, "help": "For example 1-3,7, in every PDF given. Empty: all."},
        {"option": "--ai", "label": "Also read with the AI models (EasyOCR, Docling, Florence-2): slower, uses every core", "kind": "tick",
         "help": "Ticked, the AI models read too. Each takes every core and gigabytes of memory while it reads a page. Unticked, no AI model is used (unless you tick one under Engines to use). They must be downloaded first: Install PDF engines."},
