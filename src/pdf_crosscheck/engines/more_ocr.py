@@ -71,6 +71,21 @@ def available_ocrmypdf() -> tuple[bool, str]:
     return True, ocrmypdf.__version__
 
 
+def just_pages(pdf: Path, pages: list[int], path: Path) -> Path:
+    """A PDF of `pages` (numbered from 1) of `pdf`, in that order, at `path`: each page as it is, boxes and turn
+    included."""
+    import pypdfium2
+
+    whole, part = pypdfium2.PdfDocument(str(pdf)), pypdfium2.PdfDocument.new()
+    try:
+        part.import_pages(whole, [n - 1 for n in pages])
+        part.save(str(path))
+    finally:
+        part.close()
+        whole.close()
+    return path
+
+
 def read_ocrmypdf(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
     """OCRmyPDF on the given pages, every page OCR'd afresh (--force-ocr: the text layer is set aside, so its vote is
     its OCR alone), straightened (--deskew); its output's words read back with their boxes."""
@@ -85,12 +100,15 @@ def read_ocrmypdf(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRe
     if not pages:
         return found
     with tempfile.TemporaryDirectory(dir=work) as scratch:
-        out = Path(scratch) / "ocr.pdf"
-        ocrmypdf.ocr(str(pdf), str(out), force_ocr=True, deskew=True, output_type="pdf", pages=",".join(map(str, pages)),
-                     progress_bar=False, jobs=_threads(), optimize=0, language=["eng"])
+        part, out = Path(scratch) / "pages.pdf", Path(scratch) / "ocr.pdf"
+        # It's given a PDF of just its pages: told which pages of the whole PDF to OCR, it still copies every other
+        # page into its output, so each of a long PDF's processes wrote the whole book (on a 228-page scan, 15 pages
+        # took 147 seconds that way against 90, and 15 processes at once ran past their time).
+        just_pages(pdf, pages, part)
+        ocrmypdf.ocr(str(part), str(out), force_ocr=True, deskew=True, output_type="pdf", progress_bar=False,
+                     jobs=_threads(), optimize=0, language=["eng"])
         with pdfplumber.open(str(out)) as doc:
-            for number in pages:
-                page = doc.pages[number - 1]
+            for page, number in zip(doc.pages, pages):
                 # Text Tesseract found turned (a note up a margin) is set turned in the output: read along its
                 # direction, as pdfplumber's own reader does (textlayer._turned_words), not backwards.
                 turned = [c for c in page.chars if _is_turned(c)]

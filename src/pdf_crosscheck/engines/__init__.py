@@ -171,9 +171,10 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
            min_free_gb=0.4, seconds_per_page=3, split=True, source="Tesseract (UB Mannheim build for Windows)",
            license="Apache-2.0"),
     # OCRmyPDF straightens the page first and its OCR is Tesseract: one family with it, often its better reading
-    # on a tilted scan.
+    # on a tilted scan. 6 seconds a scanned page on the 16-core PC alone (straightening and writing its PDF), so more
+    # on the reference laptop: at 5, its processes were stopped on a busy run.
     Engine("ocrmypdf", "OCRmyPDF (Tesseract, straightened)", "tesseract", "ocr", "pdf_crosscheck.engines.more_ocr",
-           {"text": 0.3, "mixed": 0.3, "scan": 1.05, "picture": 1.0}, min_free_gb=0.6, seconds_per_page=5, split=True,
+           {"text": 0.3, "mixed": 0.3, "scan": 1.05, "picture": 1.0}, min_free_gb=0.6, seconds_per_page=8, split=True,
            frame="sheet",
            source=PY + " + Tesseract", license="MPL-2.0"),
     # PdfCraft is a clean-room Rust reimplementation, so its OCR is taken as its own family.

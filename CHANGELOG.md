@@ -88,6 +88,11 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   words are those of a head that follows. Each line is taken from every reader that says where its words are, since
   one reader misses a head another finds. A reader that doesn't say where loses the head's words when its reading
   starts or ends with them. 174 of the book's 228 pages had one.
+- **OCRmyPDF isn't stopped on a long PDF.** Told to OCR a few pages of the whole PDF, OCRmyPDF still copies every other
+  page into its output, so each of a long PDF's processes wrote the whole book: on a 228-page scan, its 15 processes
+  at once, next to the other readers, ran past their time and the reading went without OCRmyPDF. Each process now
+  gives it a PDF of just its pages (15 pages: 90 seconds against 147, alone), and its time per page is set from what
+  it takes (8 seconds on the reference laptop, not 5).
 - **A PDF with pages turned upright finds what it kept.** Readings are kept by the working copy's SHA-256, taken
   after sideways pages are turned; PDFium writes a new random file ID each time it saves, so a PDF with a sideways
   scan never found its kept readings: read again, or after a stop, it read everything anew (3 hours for a book's AI

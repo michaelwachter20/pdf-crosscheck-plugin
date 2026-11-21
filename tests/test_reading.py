@@ -337,6 +337,49 @@ class TabulaTextTest(unittest.TestCase):
                          [[["Structure", "Bend"], ["MH­3", "90°"], ["CB-21", "45°"]]])
 
 
+class OcrmypdfPagesTest(unittest.TestCase):
+    """OCRmyPDF is given a PDF of just the pages it reads: told to OCR a few pages of the whole PDF, it copied every
+    other page into its output too, and each process of a long PDF's reading wrote the whole book (one 228-page scan's
+    OCRmyPDF reading was stopped for taking too long). Its OCR is stood in for by a copy, so the words that come back
+    are the pages' own, each on the page it came from, where it was."""
+
+    def test_reads_a_pdf_of_just_its_pages(self):
+        try:
+            import ocrmypdf  # noqa: F401
+        except ImportError:
+            self.skipTest("OCRmyPDF isn't installed")
+        import shutil
+        from unittest import mock
+
+        import pdfplumber
+        from pdf_crosscheck.engines import more_ocr
+        from pdf_crosscheck.pdfinfo import PageInfo
+
+        given = []
+
+        def copy(source, out, **options):
+            with pdfplumber.open(source) as doc:
+                given.append((len(doc.pages), options.get("pages")))
+            shutil.copy(source, out)
+
+        with tempfile.TemporaryDirectory(prefix="pdf-crosscheck-test-") as folder:
+            pages = []
+            for n, word in enumerate(["Culvert", "Headwall", "Riprap", "Swale"], start=1):
+                page = makepdf.Page(margin=36.0 if n == 4 else 0.0)
+                page.text(72, 100 + 20 * n, f"{word} {n}")
+                pages.append(page)
+            pdf = makepdf.write(pages, Path(folder) / "four.pdf")
+            infos = [PageInfo(n, makepdf.WIDTH, makepdf.HEIGHT, "scan", 0, 0.0) for n in range(1, 5)]
+            with mock.patch("ocrmypdf.ocr", copy):
+                readings = more_ocr.read_ocrmypdf(pdf, [2, 4], Path(folder), infos)
+            with pdfplumber.open(str(pdf)) as doc:
+                where = {n: [(w["text"], round(w["top"], 2)) for w in doc.pages[n - 1].extract_words()] for n in (2, 4)}
+        self.assertEqual(given, [(2, None)], "a PDF of the 2 pages, all of it OCR'd")
+        self.assertEqual([r.page for r in readings], [2, 4])
+        self.assertEqual({r.page: [(w.text, w.box[1]) for w in r.words] for r in readings}, where)
+        self.assertEqual([text for text, _top in where[4]], ["Swale", "4"], "on a larger sheet too")
+
+
 class LimitsTest(unittest.TestCase):
     def test_memory_cap_holds(self):
         grab = "x = bytearray(600 * 1024 * 1024); print('got it')"
