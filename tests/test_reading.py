@@ -246,6 +246,23 @@ class ReadingTest(unittest.TestCase):
         self.assertLess(info.width, info.height, "turned, it's a portrait page again")
         self.assertEqual(pdfinfo.orientation(copy, 1), 0, "and upright")
 
+    def test_unsure_orientation_read_both_ways(self):
+        """Page 71 of a scanned book, a sideways table of small serif print: Tesseract's orientation detection said
+        turn it, but only 0.66 sure (2 is needed), so it stayed sideways and every engine read gibberish. Read both
+        ways, Tesseract is sure of 42 words turned and none upright: it's turned. A blank page it says turn about
+        reads as nothing both ways, and stays."""
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from pdf_crosscheck import pdfinfo, programs
+
+        unsure = SimpleNamespace(stdout="Rotate: 90\nOrientation confidence: 0.66\n", stderr="")
+        for clear, expected in (({0: 0, 90: 42}, 90), ({0: 0, 90: 0}, 0), ({0: 300, 90: 40}, 0)):
+            with mock.patch.object(programs, "find", lambda name: Path("tesseract.exe")), \
+                    mock.patch("subprocess.run", return_value=unsure), \
+                    mock.patch.object(pdfinfo, "clear_words", lambda exe, picture, degrees: clear[degrees]):
+                self.assertEqual(pdfinfo.orientation(self.scan, 1), expected, clear)
+
     def test_faded_scan_cleaned_before_reading(self):
         """A faded photocopy (its ink a light grey) is made black on white before any engine sees it, and marked so
         (OCRmyPDF, which reads the PDF itself, then sits it out); a scan whose ink is black is left as scanned."""

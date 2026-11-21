@@ -219,6 +219,118 @@ def unagreed_page(readings: dict, ocr_layer: bool, engines: dict | None = None) 
     return most, len(found[most])
 
 
+HEAD_BAND = 0.075        # a running head's line lies in this share of the page's height from its top or bottom edge
+HEAD_PAGES = 3           # pages whose head is numbered the same way (page in the PDF less the same few), at least
+HEAD_WORDS = 7           # words in a running head, at most
+HEAD_LETTERS = 6         # letters a head's words need, at least, for a line with a misread number to be known by them
+_ROMAN = re.compile(r"^[ivxlc]+$", re.IGNORECASE)
+
+
+@dataclass
+class Head:
+    """A short line in a page's top or bottom margin, a running head if it turns out to be one (running_heads)."""
+    page: int
+    box: Box
+    texts: list[str]
+    top: bool
+
+    @property
+    def number(self) -> int | None:
+        return next((int(t) for t in self.texts if t.isdigit() and len(t) <= 4), None)
+
+    @property
+    def words(self) -> str:
+        return " ".join(re.sub(r"[^a-z]", "", t.lower()) for t in self.texts
+                        if not any(c.isdigit() for c in t) and not _ROMAN.match(t)).strip()
+
+
+def margin_lines(words: list[Word], page: int, height: float) -> list[Head]:
+    """A reader's short lines (HEAD_WORDS) lying in the page's top or bottom margin (HEAD_BAND)."""
+    if not words or any(w.box is None for w in words):
+        return []
+    found = []
+    for line in order_lines(words):
+        boxes = [words[i].box for i in line]
+        box = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+        top, bottom = box[3] <= HEAD_BAND * height, box[1] >= (1 - HEAD_BAND) * height
+        if len(line) <= HEAD_WORDS and (top or bottom):
+            found.append(Head(page, box, [words[i].text for i in line], top))
+    return found
+
+
+def running_heads(results: dict[str, EngineResult], infos: list[PageInfo]) -> dict[int, list[Head]]:
+    """Each page's running head and page number, to leave out of its text. Read as text they were spliced into the
+    sentences ("up to 50% 108 of its original volume"): about 70 times in a 228-page book.
+
+    A head is a short line in the page's top or bottom margin, as any reader with word positions reads it (one reader
+    misses a head another finds, or reads a speck above it), whose number follows the book's own page numbering: the
+    page in the PDF less the same few pages, as on HEAD_PAGES pages or more. Or its number was misread ("4B") and its
+    words are those of a head that's numbered right (a chapter's name).
+
+    >>> def page(n, head):
+    ...     return PageReading(n, 500, 700, [Word(t, (300 + 40 * i, 20, 330 + 40 * i, 30), line=1)
+    ...                                   for i, t in enumerate(head.split())] +
+    ...                         [Word("Body", (50, 300, 90, 310), line=2), Word("text.", (95, 300, 130, 310), line=2)])
+    >>> result = EngineResult("tesseract", "5", [page(n, h) for n, h in
+    ...     ((21, "OVERVIEW 1"), (22, "2 CONSTRUCTION PRACTICES"), (23, "OVERVIEW 3"), (24, "4B CONSTRUCTION PRACTICES"),
+    ...      (25, "CHAPTER 2"))])
+    >>> infos = [PageInfo(n, 500, 700, "scan", 0, 0.0, [], False, (0, 0)) for n in range(21, 26)]
+    >>> heads = running_heads({"tesseract": result}, infos)
+    >>> {n: [" ".join(h.texts) for h in hs] for n, hs in heads.items()}
+    {21: ['OVERVIEW 1'], 22: ['2 CONSTRUCTION PRACTICES'], 23: ['OVERVIEW 3'], 24: ['4B CONSTRUCTION PRACTICES']}
+    """
+    candidates: list[Head] = []
+    for info in infos:
+        for result in results.values():
+            reading = result.page(info.page)
+            if reading and reading.words:
+                candidates += margin_lines(reading.words, info.page, info.height)
+    pages_at: dict[int, set[int]] = {}
+    for h in candidates:
+        if h.number is not None:
+            pages_at.setdefault(h.page - h.number, set()).add(h.page)
+    if not pages_at:
+        return {}
+    offset = max(pages_at, key=lambda o: (len(pages_at[o]), -abs(o)))
+    if len(pages_at[offset]) < HEAD_PAGES:
+        return {}
+    numbered = [h for h in candidates if h.number is not None and h.page - h.number == offset]
+    # Named: by words enough not to be a speck's ("a", "av"), at the same edge (a contents page's last line
+    # "Bibliography" isn't the bibliography's running head).
+    named = {(h.words, h.top) for h in numbered if len(h.words.replace(" ", "")) >= HEAD_LETTERS}
+    heads: dict[int, list[Head]] = {}
+    for h in candidates:
+        if (h.number is not None and h.page - h.number == offset) or (h.number is None and (h.words, h.top) in named):
+            heads.setdefault(h.page, []).append(h)
+    return heads
+
+
+def without_heads(readings: dict[str, PageReading], heads: list[Head]) -> dict[str, PageReading]:
+    """The page's readings without its running heads: a word in a head's box goes, and a reader that doesn't say where
+    its words are loses the head's words at the start (or end) of its reading, when they're there."""
+    if not heads:
+        return readings
+    kept = {}
+    for engine, reading in readings.items():
+        words = reading.words
+        if words and words[0].box is not None:
+            words = [w for w in words if not any(inside(w.center, h.box, 2.0) for h in heads)]
+        else:
+            # Each reader of the head read it its own way: the first of them this reading starts (or ends) with goes.
+            ways = {(tuple(normalize_text(t) for t in h.texts if t.strip()), h.top) for h in heads}
+            for said, top in sorted(ways, key=lambda way: -len(way[0])):
+                n = len(said)
+                if n and top and tuple(normalize_text(w.text) for w in words[:n]) == said:
+                    words = words[n:]
+                    break
+                if n and not top and tuple(normalize_text(w.text) for w in words[-n:]) == said:
+                    words = words[:-n]
+                    break
+        kept[engine] = PageReading(reading.page, reading.width, reading.height, words, reading.tables,
+                                   reading.pictures, reading.note)
+    return kept
+
+
 @dataclass
 class PageDoc:
     page: int
@@ -998,8 +1110,10 @@ def _figures(info: PageInfo, elements: list[Element], picture_tokens: list[list[
     return figures
 
 
-def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[Flag], body: float) -> PageDoc:
+def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[Flag], body: float,
+                 heads: list[Head] | None = None) -> PageDoc:
     readings: dict[str, PageReading] = {e: r.page(info.page) for e, r in results.items() if r.page(info.page)}
+    readings = without_heads(readings, heads or [])
     stats = PageDoc(info.page, info.kind, [], {})
     scan = info.kind == "scan"
     alone = unagreed_page(readings, info.ocr_layer) if scan else None
@@ -1034,8 +1148,10 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
     stats.spread = spine(lead_words, info.width, info.height) if scan else None
     # On a spread a reader that doesn't say where its words are read straight across both pages: it sits out.
     if scan and grids:
-        # Each table is voted on by itself (_scanned_tables): the rest of the page without its words.
-        page_words = {e: [w for w in ws if not _in_grid(w, grids)] for e, ws in text_words.items()}
+        # Each table is voted on by itself (_scanned_tables): the rest of the page without its words. A reader that
+        # doesn't say where its words are can't be told apart there: it sits out (PdfCraft OCR's whole reading of a
+        # page with a table came out as a paragraph of the table's words, above the table).
+        page_words = {e: [w for w in ws if w.box and not _in_grid(w, grids)] for e, ws in text_words.items()}
         page_extra = {name: (f, wt, [w for w in ws if not _in_grid(w, grids)]) for name, (f, wt, ws) in extra.items()}
     else:
         page_words, page_extra = text_words, extra
@@ -1241,7 +1357,9 @@ def compose(results: dict[str, EngineResult], infos: list[PageInfo], title: str,
     align.VOCABULARY.clear()
     align.VOCABULARY.update(vocabulary(usable))
     try:
-        pages = [compose_page(info, usable, flags, bodies[1] if info.kind == "scan" else bodies[0]) for info in infos]
+        heads = running_heads(usable, infos)
+        pages = [compose_page(info, usable, flags, bodies[1] if info.kind == "scan" else bodies[0],
+                              heads.get(info.page)) for info in infos]
     finally:
         align.VOCABULARY.clear()
     rehyphenate(pages)

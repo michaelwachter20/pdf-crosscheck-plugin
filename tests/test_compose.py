@@ -184,6 +184,63 @@ class ShowThroughTest(unittest.TestCase):
         self.assertEqual(page.notes, [])
 
 
+def _placed(words: str, top: float, left: float = 72) -> list[Word]:
+    return [Word(w, (left + 60 * n, top, left + 50 + 60 * n, top + 10)) for n, w in enumerate(words.split())]
+
+
+class TableOnScanTest(unittest.TestCase):
+    def test_a_reader_without_positions_doesnt_write_the_table_twice(self):
+        """Page 88 of a scanned book: PdfCraft OCR says what it read but not where, so its words can't be split into
+        the table's and the rest. They came out as a paragraph of the table's words, unmarked, above the table: next
+        to its whole page, the other readers' one word outside the table was too thin a reading to count."""
+        info = PageInfo(88, 612, 792, "scan", 0, 0.0)
+        rows = ["Regular Excavation CY min. 750 CY per day", "Borrow Excavation CY min. 500 CY per day",
+                "Undercut Excavation CY 500 CY per day", "Aggregate Base TN min. 500 TN per day"] * 2
+        grid = TableGrid((60, 300, 560, 300 + 20 * len(rows)),
+                         [[(60, 300 + 20 * r, 310, 320 + 20 * r), (310, 300 + 20 * r, 560, 320 + 20 * r)]
+                          for r in range(len(rows))])
+        readers = {e: _placed("(Continued)", 700) + [w for r, row in enumerate(rows) for w in _placed(row, 305 + 20 * r)]
+                   for e in ("tesseract", "onnxtr", "rapidocr")}
+        readers["pdfcraft-ocr"] = [Word(w) for w in " ".join(rows + ["(Continued)"]).split()]
+        results = {e: EngineResult(e, "1", [PageReading(88, 612, 792, words)]) for e, words in readers.items()}
+        results["img2table"] = EngineResult("img2table", "1", [PageReading(88, 612, 792, [], [grid])])
+        page = compose.compose(results, [info], "", "made-up.pdf").pages[0]
+        text = [" ".join(t.text for t in e.tokens) for e in page.elements if e.kind != "table"]
+        self.assertEqual(text, ["(Continued)"], "the table's words only in the table")
+        self.assertEqual(sum(1 for e in page.elements if e.kind == "table"), 1)
+
+
+class RunningHeadTest(unittest.TestCase):
+    """A scanned book's running heads: the chapter's name and the printed page number, 20 pages less than the PDF's."""
+
+    def book(self, heads: dict[int, str], body: str = "of its original volume.") -> list:
+        infos = [PageInfo(n, 612, 792, "scan", 0, 0.0) for n in heads]
+
+        def reading(engine: str) -> EngineResult:
+            return EngineResult(engine, "1", [PageReading(n, 612, 792, _placed(head, 20, 300) + _placed(body, 120))
+                                              for n, head in heads.items()])
+
+        results = {e: reading(e) for e in ("tesseract", "onnxtr", "rapidocr")}
+        return compose.compose(results, infos, "", "made-up.pdf").pages
+
+    def written(self, page) -> str:
+        return " ".join(t.text for e in page.elements for t in e.tokens)
+
+    def test_heads_and_page_numbers_leave_the_text(self):
+        pages = self.book({127: "CONSTRUCTION TECHNIQUES 107", 128: "108", 129: "CONSTRUCTION TECHNIQUES 109"})
+        self.assertEqual([self.written(p) for p in pages], ["of its original volume."] * 3,
+                         "not \"up to 50% 108 of its original volume\"")
+
+    def test_a_number_that_doesnt_follow_the_pages_stays(self):
+        pages = self.book({127: "CONSTRUCTION TECHNIQUES 107", 128: "108", 129: "CONSTRUCTION TECHNIQUES 109",
+                           130: "Table 4"})
+        self.assertEqual(self.written(pages[-1]), "Table 4 of its original volume.")
+
+    def test_too_few_pages_to_tell_change_nothing(self):
+        pages = self.book({127: "CONSTRUCTION TECHNIQUES 107", 128: "108"})
+        self.assertEqual(self.written(pages[1]), "108 of its original volume.")
+
+
 class SameEveryTimeTest(unittest.TestCase):
     def test_reading_doesnt_depend_on_which_engine_finished_first(self):
         """Two readers spell a word two ways that tie on everything (the lead reader read it a third way): the same

@@ -68,6 +68,26 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   Tesseract), so only pages it hasn't seen are checked; those are checked several at once (half the cores, at most
   8), and after turning only the turned pages are sorted again, not the whole PDF. Read again: 64 s; read the first
   time, the check takes about half as long.
+- **A sideways page Tesseract isn't sure of is read both ways.** The same book's page 71, a bid table printed
+  sideways in small serif type, scored 0.66 on Tesseract's orientation check (2 is needed), so it stayed sideways and
+  every engine read it as gibberish ("NOLONITIV ALNNOO LNAWLAVdaG"). When the check says turn but isn't sure, Tesseract
+  now reads the page upright and turned. The page is turned when the turned reading has 10 or more words Tesseract is
+  sure of and twice as many as the upright one (page 71: 42 against none). In that book 4 more pages, all blank, got an
+  unsure "turn", and they read as nothing both ways. Kept answers from before are checked again.
+- **A table isn't written twice on a scanned page.** On a scan, each table is voted on by itself and the page's text
+  without its words. PdfCraft OCR says what it read but not where, so its words couldn't be told apart and its whole
+  page went into the text vote. Next to that, the other readers' word or two outside the table was too thin a reading
+  to count. The table's words came out a second time, scrambled and unmarked, as a paragraph above the table, on pages
+  70, 88, 90, 91 and 210 and through the index. Where a scanned page has a table, a reader that doesn't say where its
+  words are now sits out the vote on the rest of the page.
+- **Running heads and page numbers leave the text.** The chapter's name and the printed page number at the top of
+  each page were read as text and spliced into sentences: "up to 50% 108 of its original volume", "The schedule lists
+  the sequence ADVANCED CONSTRUCTION ROLES 83 in which…", about 70 times in that book, mostly unmarked. A short line
+  in a page's top or bottom margin is now left out when its number follows the book's page numbering (the page in the
+  PDF less the same few pages, on 3 pages or more). It's also left out when its number was misread ("4B") but its
+  words are those of a head that follows. Each line is taken from every reader that says where its words are, since
+  one reader misses a head another finds. A reader that doesn't say where loses the head's words when its reading
+  starts or ends with them. 174 of the book's 228 pages had one.
 - **A PDF with pages turned upright finds what it kept.** Readings are kept by the working copy's SHA-256, taken
   after sideways pages are turned; PDFium writes a new random file ID each time it saves, so a PDF with a sideways
   scan never found its kept readings: read again, or after a stop, it read everything anew (3 hours for a book's AI

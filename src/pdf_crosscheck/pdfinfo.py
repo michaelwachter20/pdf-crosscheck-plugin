@@ -173,7 +173,8 @@ _render_lock = threading.Lock()     # PDFium mustn't be called from two threads 
 
 def orientation(pdf: Path, number: int) -> int:
     """How far a scanned page must turn clockwise to stand upright: 0, 90, 180 or 270, by Tesseract's orientation
-    detection on a picture of it. 0 when Tesseract isn't installed, finds too little text to tell, or isn't sure."""
+    detection on a picture of it. 0 when Tesseract isn't installed or finds too little text to tell. When it isn't
+    sure, the page is read both ways (clear_words), and turned only when it reads as words turned and not upright."""
     import re
     import subprocess
     import tempfile
@@ -203,12 +204,53 @@ def orientation(pdf: Path, number: int) -> int:
                                   env={**os.environ, "OMP_THREAD_LIMIT": "1"})
         except (OSError, subprocess.TimeoutExpired):
             return 0
-    text = said.stdout + said.stderr
-    turn = re.search(r"Rotate:\s*(\d+)", text)
-    sure = re.search(r"Orientation confidence:\s*([\d.]+)", text)
-    if not turn or not sure or float(sure.group(1)) < ORIENTATION_SURE:
-        return 0
-    return int(turn.group(1)) % 360 if int(turn.group(1)) % 90 == 0 else 0
+        text = said.stdout + said.stderr
+        turn = re.search(r"Rotate:\s*(\d+)", text)
+        sure = re.search(r"Orientation confidence:\s*([\d.]+)", text)
+        degrees = int(turn.group(1)) % 360 if turn and int(turn.group(1)) % 90 == 0 else 0
+        if not degrees or not sure:
+            return 0
+        if float(sure.group(1)) >= ORIENTATION_SURE:
+            return degrees
+        # Unsure, but it says turn: read it both ways and go by which reads as words. A sideways table of small
+        # serif print scored 0.66 and stayed sideways, and every engine read it as gibberish; read turned, Tesseract
+        # was sure of 42 words on it, upright of none. Blank pages it says turn about score 0 both ways.
+        upright = clear_words(exe, drawn, 0)
+        turned = clear_words(exe, drawn, degrees)
+        return degrees if turned >= RECHECK_WORDS and turned >= 2 * upright else 0
+
+
+RECHECK_WORDS = 10          # words read clearly, turned, before an unsure page is turned (and twice as many as upright)
+CLEAR = 80                  # Tesseract's confidence in a word, of 100, for it to count as read clearly
+
+
+def clear_words(exe: Path, picture, degrees: int) -> int:
+    """How many words of 3 letters or more Tesseract reads clearly (CLEAR) on a page's picture turned `degrees`
+    clockwise: many on text standing upright, next to none on text lying on its side."""
+    import subprocess
+    import tempfile
+
+    from . import programs
+
+    with tempfile.TemporaryDirectory(prefix="pdf-crosscheck-osd-") as scratch:
+        path = Path(scratch) / "turned.png"
+        (picture.rotate(-degrees, expand=True) if degrees else picture).save(path)
+        try:
+            said = subprocess.run([str(exe), str(path), "-", "--psm", "3", "tsv"], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=300, creationflags=programs.NO_WINDOW,
+                                  env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+        except (OSError, subprocess.TimeoutExpired):
+            return 0
+    clear = 0
+    for row in (said.stdout or "").splitlines()[1:]:
+        cells = row.split("\t")
+        try:
+            sure = float(cells[10])
+        except (IndexError, ValueError):
+            continue
+        if len(cells) >= 12 and sure >= CLEAR and sum(c.isalpha() for c in cells[11]) >= 3:
+            clear += 1
+    return clear
 
 
 def orientations(pdf: Path, pages: list[int], progress=None, workers: int | None = None) -> dict[int, int]:
@@ -243,7 +285,7 @@ def orientation_key() -> str:
         changed = os.stat(exe).st_mtime_ns if exe else 0
     except OSError:
         changed = 0
-    said = f"{ORIENTATION_DPI}|{ORIENTATION_SURE}|{exe}|{changed}"
+    said = f"{ORIENTATION_DPI}|{ORIENTATION_SURE}|{RECHECK_WORDS}|{CLEAR}|{exe}|{changed}"
     return hashlib.sha1(said.encode("utf-8")).hexdigest()[:8]
 
 
