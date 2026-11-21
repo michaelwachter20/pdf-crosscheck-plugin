@@ -93,6 +93,10 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   at once, next to the other readers, ran past their time and the reading went without OCRmyPDF. Each process now
   gives it a PDF of just its pages (15 pages: 90 seconds against 147, alone), and its time per page is set from what
   it takes (8 seconds on the reference laptop, not 5).
+- **A reading nobody waits on can give engines more time.** An engine that reads a whole book in one process and runs
+  past its time loses all of it: EasyOCR used 61% of its time on a 228-page scan, so a book with twice the words a page
+  could lose hours of reading. PDF_CROSSCHECK_PATIENCE=3 gives each engine three times the time for its pages (never
+  less than the usual), for a queue of long books, where a stuck engine only holds the queue up.
 - **A PDF with pages turned upright finds what it kept.** Readings are kept by the working copy's SHA-256, taken
   after sideways pages are turned; PDFium writes a new random file ID each time it saves, so a PDF with a sideways
   scan never found its kept readings: read again, or after a stop, it read everything anew (3 hours for a book's AI

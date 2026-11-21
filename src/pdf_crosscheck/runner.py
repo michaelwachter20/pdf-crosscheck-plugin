@@ -141,17 +141,28 @@ START_SECONDS = 120         # time any engine's process may take to start, befor
 LOAD_SECONDS = 600          # ... and more for an AI model (`heavy`), which loads its models from disk first
 
 
+def patience() -> float:
+    """How many times the usual time an engine is given (PDF_CROSSCHECK_PATIENCE, 1 when unset). A reading nobody
+    waits on, such as a queue of long books, gives more: an engine that reads a whole book in one process and runs past
+    its time loses all of it (EasyOCR took 61% of its time on a 228-page scan; a book with twice the words a page
+    could lose hours of it), while a stuck one only holds up the queue."""
+    try:
+        return max(1.0, float(os.environ.get("PDF_CROSSCHECK_PATIENCE", "1") or 1))
+    except ValueError:
+        return 1.0
+
+
 def time_allowed(engine: Engine, pages: int) -> float:
-    """How long one worker process may take for `pages` pages before it's stopped: four times its speed, with time
-    to start. An AI model takes minutes to load its models before its first page, so a short reading (Docling: 4
-    pages, 8 seconds each) mustn't be stopped while it's still loading.
+    """How long one worker process may take for `pages` pages before it's stopped: four times its speed (times
+    patience()), with time to start. An AI model takes minutes to load its models before its first page, so a short
+    reading (Docling: 4 pages, 8 seconds each) mustn't be stopped while it's still loading.
 
     >>> time_allowed(Engine("x", "x", "x", "text", "m", seconds_per_page=0.3), 10)
     132.0
     >>> time_allowed(Engine("x", "x", "x", "text", "m", seconds_per_page=8, heavy=True), 4)
-    848
+    848.0
     """
-    return START_SECONDS + (LOAD_SECONDS if engine.heavy else 0) + engine.seconds_per_page * pages * 4
+    return START_SECONDS + (LOAD_SECONDS if engine.heavy else 0) + engine.seconds_per_page * pages * 4 * patience()
 
 
 def _one_process(engine: Engine, work: Path, copy: Path, pages: list[int], cap: float, threads: int,

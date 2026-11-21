@@ -22,6 +22,22 @@ def load_tests(loader, tests, ignore):
     return tests
 
 
+class PatienceTest(unittest.TestCase):
+    def test_a_queue_gives_engines_more_time(self):
+        from pdf_crosscheck import runner
+
+        easyocr = engines.ENGINES["easyocr"]
+        with mock.patch.dict("os.environ", {"PDF_CROSSCHECK_PATIENCE": ""}):
+            usual = runner.time_allowed(easyocr, 228)
+        with mock.patch.dict("os.environ", {"PDF_CROSSCHECK_PATIENCE": "3"}):
+            patient = runner.time_allowed(easyocr, 228)
+        with mock.patch.dict("os.environ", {"PDF_CROSSCHECK_PATIENCE": "0.1"}):
+            never_less = runner.time_allowed(easyocr, 228)
+        self.assertEqual(usual, 120 + 600 + 15 * 228 * 4)
+        self.assertEqual(patient, 120 + 600 + 15 * 228 * 4 * 3, "its pages get 3 times the time, not its start")
+        self.assertEqual(never_less, usual)
+
+
 class OwnPythonTest(unittest.TestCase):
     def test_the_reading_needs_only_the_plugins_own_packages(self):
         """The reading itself runs in the plug-in's own Python (Project Analyzer's window starts it there), which has
