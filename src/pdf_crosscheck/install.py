@@ -36,7 +36,7 @@ from .engines import ROOT, model_env
 from .places import LIGHT, TORCH
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-NODE_PACKAGES = ("@llamaindex/liteparse@2.19.0", "@opendocsg/pdf2md@0.4.0")
+NODE_PACKAGES = ("@llamaindex/liteparse@2.21.3", "@opendocsg/pdf2md@0.4.0")
 JAVA_API = ("https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jre&os=windows"
             "&vendor=eclipse")
 POPPLER_API = "https://api.github.com/repos/oschwartz10612/poppler-windows/releases/latest"
