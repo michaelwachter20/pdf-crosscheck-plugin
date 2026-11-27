@@ -103,6 +103,12 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
     on 133 pages, against 2,243), and where it runs numbers together it's outvoted.
   - WinRT 4 (from 3.2; Windows OCR): the same words in the same boxes on eight pages of a book. Its Windows packages
     are numbered after the Windows SDK behind an epoch (`4!10.0.28000.2957`), which Look for updates now reads.
+  - img2table 2 (from 1.4) and OpenCV 5. OpenCV comes as three packages (opencv-python, its -headless and -contrib
+    builds) that write the same `cv2` folder, and the engines asked for different ones: the one pip happened to put
+    in last was the one used (here contrib 5.1, though the plug-in allowed only 4). The plug-in now asks for the
+    contrib build, which img2table needs (`cv2.ximgproc`), and Install PDF engines puts it in last; an engines
+    Python without `cv2.ximgproc` counts as not installed. On 38 scanned pages of a book img2table 2 finds the same
+    tables in the same places, no longer takes a sewer profile for one, and misses a ruled form that 1.4 found.
 - **LiteParse reads past the 1000th page.** It stops there unless told how many pages, and wasn't told: on a
   5,425-page law dictionary it gave 340,625 words where the other text readers gave 1.75 million, every page past the
   1000th empty. It's now given `--max-pages`.

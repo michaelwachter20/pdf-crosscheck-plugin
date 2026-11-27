@@ -24,7 +24,9 @@ opendataloader-pdf>=1,<3
 camelot-py>=2,<3
 tabula-py>=2.9,<3
 img2table>=1.4,<2
-opencv-python-headless>=4.9,<5
+# OpenCV with its contrib modules: img2table calls cv2.ximgproc. Other engines ask for opencv-python(-headless),
+# which share the cv2 folder; install.py puts this one back last so its cv2 is the one there.
+opencv-contrib-python>=5,<6
 # Book scans
 deskew>=1.5,<2
 page-dewarp>=0.2,<1

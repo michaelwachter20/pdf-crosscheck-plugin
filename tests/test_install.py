@@ -12,6 +12,7 @@ from pdf_crosscheck import cli, install, updates
 
 def load_tests(loader, tests, ignore):
     tests.addTests(doctest.DocTestSuite(updates))
+    tests.addTests(doctest.DocTestSuite(install))
     return tests
 
 

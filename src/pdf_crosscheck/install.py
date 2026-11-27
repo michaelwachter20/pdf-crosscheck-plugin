@@ -78,6 +78,18 @@ def _python(folder: str) -> Path:
     return places.python_in(folder)
 
 
+def opencv_requirement() -> str:
+    """The OpenCV line of requirements/engines.txt (the contrib build, which img2table needs).
+
+    >>> opencv_requirement()
+    'opencv-contrib-python>=5,<6'
+    """
+    for line in (ROOT / "requirements" / "engines.txt").read_text(encoding="utf-8").splitlines():
+        if line.startswith("opencv-contrib-python"):
+            return line.split("#", 1)[0].strip()
+    raise RuntimeError("requirements/engines.txt has no opencv-contrib-python line")
+
+
 def _right_version(folder: str) -> bool:
     """The engines' Python in `folder` was built from a Python its packages are published for."""
     return places.venv_version(places.engines_home() / folder) in places.SUPPORTED
@@ -97,7 +109,8 @@ def _imports(python: Path, modules: list[str]) -> bool:
 def is_here(part: Part) -> bool:
     if part.key == "python":
         return _right_version(LIGHT) and _imports(_python(LIGHT), ["pdfplumber", "pypdf", "pymupdf", "ocrmypdf", "onnxtr", "rapidocr",
-                                           "camelot", "tabula", "img2table", "opendataloader_pdf", "deskew"])
+                                           "camelot", "tabula", "img2table", "opendataloader_pdf", "deskew",
+                                           "cv2.ximgproc"])
     if part.key == "torch":
         return _right_version(TORCH) and _imports(_python(TORCH), ["torch", "easyocr", "transformers", "docling"])
     if part.key == "poppler":
@@ -216,8 +229,13 @@ def install(part: Part, say=print) -> None:
     if part.key == "python":
         # The plug-in's own code isn't installed into it: every process started in it is given src on PYTHONPATH
         # (runner.py), so it never holds a copy of the code that an update of the plug-in leaves behind.
-        _run([str(_make_python(LIGHT, say)), "-m", "pip", "install", "--progress-bar", "off",
+        python = _make_python(LIGHT, say)
+        _run([str(python), "-m", "pip", "install", "--progress-bar", "off",
               "--disable-pip-version-check", "-r", str(ROOT / "requirements" / "engines.txt")], say)
+        # Three OpenCV packages (opencv-python, its -headless and -contrib builds) each write the same cv2 folder,
+        # and the one pip happened to install last wins. img2table needs contrib's (cv2.ximgproc): put it back last.
+        _run([str(python), "-m", "pip", "install", "--progress-bar", "off", "--disable-pip-version-check",
+              "--force-reinstall", "--no-deps", opencv_requirement()], say)
     elif part.key == "torch":
         _run([str(_make_python(TORCH, say)), "-m", "pip", "install", "--progress-bar", "off",
               "--disable-pip-version-check", "--index-url", TORCH_INDEX, "--extra-index-url", "https://pypi.org/simple",
