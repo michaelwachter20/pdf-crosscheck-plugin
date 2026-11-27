@@ -1,12 +1,18 @@
 """The engines page and the installer's list (nothing is downloaded here)."""
 
 import contextlib
+import doctest
 import io
 import unittest
 from pathlib import Path
 
 import setup_path  # noqa: F401 - the package in src/, without installing
-from pdf_crosscheck import cli, install
+from pdf_crosscheck import cli, install, updates
+
+
+def load_tests(loader, tests, ignore):
+    tests.addTests(doctest.DocTestSuite(updates))
+    return tests
 
 
 class InstallTest(unittest.TestCase):

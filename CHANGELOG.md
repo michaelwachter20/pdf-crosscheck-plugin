@@ -101,6 +101,8 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
     come through as themselves (27°43′19.5″, not `/uni00B0`), but some separate runs are run together: "3.Surveying",
     and "Page 5 of 11" as "Page of 511". Overall it agrees with the other text readers more often (2,084 words apart
     on 133 pages, against 2,243), and where it runs numbers together it's outvoted.
+  - WinRT 4 (from 3.2; Windows OCR): the same words in the same boxes on eight pages of a book. Its Windows packages
+    are numbered after the Windows SDK behind an epoch (`4!10.0.28000.2957`), which Look for updates now reads.
 - **LiteParse reads past the 1000th page.** It stops there unless told how many pages, and wasn't told: on a
   5,425-page law dictionary it gave 340,625 words where the other text readers gave 1.75 million, every page past the
   1000th empty. It's now given `--max-pages`.

@@ -23,7 +23,7 @@ from pathlib import Path
 from . import install, places, programs
 from .engines import ROOT
 
-RELEASE = re.compile(r"^\d+(\.\d+)*$")           # a final release: no "rc1", "b2", ".dev0" or ".post1"
+RELEASE = re.compile(r"^(\d+!)?\d+(\.\d+)*$")    # a final release ("4!10.0.28000.2957" too): no "rc1", ".dev0"
 REQUIREMENT = re.compile(r"^([A-Za-z0-9_.-]+)(\[[^\]]*\])?\s*(.*)$")
 TESSERACT_API = "https://api.github.com/repos/UB-Mannheim/tesseract/releases/latest"
 NPM = "https://registry.npmjs.org/{name}/latest"
@@ -45,12 +45,18 @@ class Update:
 
 
 def version_key(version: str) -> tuple[int, ...]:
-    """A version's numbers, for comparing ("v5.4.0.20240606" and "26.09.0-0" too).
+    """A version's numbers, for comparing ("v5.4.0.20240606" and "26.09.0-0" too), its epoch first: "4!10.0.28000"
+    (WinRT's Windows packages) comes after every version without one, as pip has it.
 
     >>> version_key("1.28.2") < version_key("1.29") < version_key("2.0.0"), version_key("v25.07.0-0")
-    (True, (25, 7, 0, 0))
+    (True, (0, 25, 7, 0, 0))
+    >>> version_key("3.2.1") < version_key("4!10") < version_key("4!10.0.28000.2957") < version_key("4!11")
+    True
     """
-    return tuple(int(n) for n in re.findall(r"\d+", version))
+    epoch, bang, rest = version.partition("!")
+    if not bang or not epoch.strip().isdigit():
+        epoch, rest = "0", version
+    return (int(epoch), *(int(n) for n in re.findall(r"\d+", rest)))
 
 
 def allowed(version: str, spec: str) -> bool:
@@ -58,6 +64,8 @@ def allowed(version: str, spec: str) -> bool:
 
     >>> [allowed(v, ">=16,<18") for v in ("15.1", "16.0.0", "17.9", "18.0")], allowed("13.0.0", "")
     ([False, True, True, False], True)
+    >>> [allowed(v, ">=4!10,<4!11") for v in ("3.2.1", "4!10.0.28000.2957", "4!11.0.1")]
+    [False, True, False]
     """
     key = version_key(version)
     for part in filter(None, (p.strip() for p in spec.split(","))):
@@ -159,7 +167,7 @@ def program_updates() -> list[Update]:
     java = programs.find("java")
     if java:
         version = _said([str(java), "-version"], r'version "([\d.+_]+)"')
-        if version and version_key(version)[:1] != (JAVA_MAJOR,):
+        if version and version_key(version)[1:2] != (JAVA_MAJOR,):
             # Another Java the computer has (Tabula uses the first it finds): not one the plug-in installs or updates.
             found.append(Update("Java", version, "", problem=f"not the Java {JAVA_MAJOR} the plug-in installs (Tabula "
                                                              "uses it)"))
