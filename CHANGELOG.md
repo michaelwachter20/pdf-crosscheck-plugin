@@ -88,6 +88,9 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   words are those of a head that follows. Each line is taken from every reader that says where its words are, since
   one reader misses a head another finds. A reader that doesn't say where loses the head's words when its reading
   starts or ends with them. 174 of the book's 228 pages had one.
+- **LiteParse reads past the 1000th page.** It stops there unless told how many pages, and wasn't told: on a
+  5,425-page law dictionary it gave 340,625 words where the other text readers gave 1.75 million, every page past the
+  1000th empty. It's now given `--max-pages`.
 - **OCRmyPDF isn't stopped on a long PDF.** Told to OCR a few pages of the whole PDF, OCRmyPDF still copies every other
   page into its output, so each of a long PDF's processes wrote the whole book: on a 228-page scan, its 15 processes
   at once, next to the other readers, ran past their time and the reading went without OCRmyPDF. Each process now

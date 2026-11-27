@@ -380,6 +380,31 @@ class OcrmypdfPagesTest(unittest.TestCase):
         self.assertEqual([text for text, _top in where[4]], ["Swale", "4"], "on a larger sheet too")
 
 
+class LiteparseLongPdfTest(unittest.TestCase):
+    """LiteParse reads past the 1000th page: it stops there unless told how many, and a 5,425-page book came back with
+    four fifths of its pages empty."""
+
+    def test_reads_the_pages_past_the_thousandth(self):
+        from pdf_crosscheck.engines import node_engines
+        from pdf_crosscheck.pdfinfo import PageInfo
+
+        if not node_engines.available_liteparse()[0]:
+            self.skipTest("LiteParse isn't installed")
+        count = 1003
+        with tempfile.TemporaryDirectory(prefix="pdf-crosscheck-test-") as folder:
+            pages = []
+            for n in range(1, count + 1):
+                page = makepdf.Page()
+                page.text(72, 100, f"Easement {n}")
+                pages.append(page)
+            pdf = makepdf.write(pages, Path(folder) / "long.pdf")
+            infos = [PageInfo(n, makepdf.WIDTH, makepdf.HEIGHT, "text", 0, 0.0) for n in range(1, count + 1)]
+            readings = node_engines.read_liteparse(pdf, list(range(1, count + 1)), Path(folder), infos)
+        self.assertEqual(len(readings), count)
+        self.assertEqual([w.text for w in readings[-1].words], ["Easement", str(count)])
+        self.assertEqual(sum(1 for r in readings if not r.words), 0, "no page left empty")
+
+
 class LimitsTest(unittest.TestCase):
     def test_memory_cap_holds(self):
         grab = "x = bytearray(600 * 1024 * 1024); print('got it')"

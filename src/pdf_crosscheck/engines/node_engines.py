@@ -59,12 +59,14 @@ def available_liteparse() -> tuple[bool, str]:
 
 def read_liteparse(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
     """LiteParse's text items (runs of text with their box, font and size) split into words. OCR is off: LiteParse's
-    OCR is Tesseract, which already votes."""
+    OCR is Tesseract, which already votes. It stops after 1000 pages unless told how many (--max-pages): without
+    that, a 5,425-page book came back with every page past the 1000th empty."""
     node, script = programs.find("node"), _script("@llamaindex/liteparse")
     with tempfile.TemporaryDirectory(dir=work) as scratch:
         out = Path(scratch) / "lit.json"
         programs.run(node, [str(script), "parse", str(pdf), "--format", "json", "--no-ocr", "--target-pages",
-                            ",".join(map(str, pages)), "-o", str(out)], timeout=120 + 2 * len(pages))
+                            ",".join(map(str, pages)), "--max-pages", str(max(pages)), "-o", str(out)],
+                     timeout=120 + 2 * len(pages))
         data = json.loads(out.read_text(encoding="utf-8"))
     read = {}
     for page in data.get("pages", []):
