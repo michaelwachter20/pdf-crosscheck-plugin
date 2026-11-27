@@ -88,6 +88,11 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   words are those of a head that follows. Each line is taken from every reader that says where its words are, since
   one reader misses a head another finds. A reader that doesn't say where loses the head's words when its reading
   starts or ends with them. 174 of the book's 228 pages had one.
+- **Engines on their newest versions.** Each read again by every PDF the next time, its version being in where its
+  readings are kept:
+  - PyMuPDF 2 (from 1.28): the same words, boxes, sizes and boldness on 134 pages of three PDFs; its table finder no
+    longer takes scraps of drawings and plats for tables and finds real ones 1.28 missed (a traverse's latitudes and
+    departures, a list of acronyms).
 - **LiteParse reads past the 1000th page.** It stops there unless told how many pages, and wasn't told: on a
   5,425-page law dictionary it gave 340,625 words where the other text readers gave 1.75 million, every page past the
   1000th empty. It's now given `--max-pages`.
