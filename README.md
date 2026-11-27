@@ -141,6 +141,8 @@ In Project Analyzer: *Plug-ins > Install a plug-in*, then *Set up a plug-in* (it
 then **PDF Crosscheck > Install PDF engines**: it says what's missing and how big it is, asks, and installs it all
 into the engines folder (about 6 GB when everything is missing, the AI models included). **PDF engines on this computer** shows what's
 ready. From the command line, `python -m pdf_crosscheck install` lists what's missing and `install --yes` installs it.
+Ticking **Look for updates** (`install --updates`) also says which installed engines have a newer version, within the
+versions the plug-in allows and past them: it asks pypi.org, GitHub, Eclipse Temurin and npm, and downloads nothing.
 
 **The engines folder** is the plug-in's own folder unless you choose another: **Where the engines go** on the install
 page, or `install --to "D:\PDF engines"`. It's remembered (in `%LOCALAPPDATA%\PDF Crosscheck\engines-folder.txt`), and

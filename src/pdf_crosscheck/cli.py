@@ -8,6 +8,7 @@
     python -m pdf_crosscheck engines --suggest   the ones this computer runs well now, as JSON ("Check this computer")
     python -m pdf_crosscheck machine        this computer's memory, cores and graphics card
     python -m pdf_crosscheck install [--yes] [--to FOLDER]   what's missing; --yes installs it, into FOLDER if named
+    python -m pdf_crosscheck install --updates   ... and which installed engines have a newer version (only asks)
 
 `read` reads each PDF given, one after another, and writes NAME.md, NAME.review.md and NAME.json for each into the
 output folder (default Documents\\PDF Crosscheck); a second PDF of the same name gets "NAME (2)". The output folder
@@ -430,7 +431,8 @@ def cmd_install(args) -> int:
         if os.environ.get("PDF_CROSSCHECK_HOME"):
             print("(PDF_CROSSCHECK_HOME is set, and wins over the folder chosen while it is.)\n", flush=True)
         if engines.HOME.resolve() != places.engines_home().resolve():
-            command = [sys.executable, "-m", "pdf_crosscheck", "install", *(["--yes"] if args.yes else [])]
+            command = [sys.executable, "-m", "pdf_crosscheck", "install", *(["--yes"] if args.yes else []),
+                       *(["--updates"] if getattr(args, "updates", False) else [])]
             env = {**os.environ, "PYTHONPATH": str(places.ROOT / "src"), "PYTHONIOENCODING": "utf-8"}
             # Its lines are passed on here: started without a window, a process left to write to its own output
             # writes to a hidden console instead, and the window (or a log) saw nothing after the first line.
@@ -439,7 +441,15 @@ def cmd_install(args) -> int:
             for line in child.stdout:
                 print(line.rstrip("\n"), flush=True)
             return child.wait()
-    return install.main(args.yes, say=lambda line: print(line, flush=True))
+    def say(line: str) -> None:
+        print(line, flush=True)
+
+    code = install.main(args.yes, say=say)
+    if getattr(args, "updates", False):
+        from . import updates
+
+        updates.report(say)
+    return code
 
 
 def cmd_machine(args) -> int:
@@ -482,6 +492,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(run=cmd_bench)
     p = sub.add_parser("install", help="list the engine parts that are missing; --yes installs them")
     p.add_argument("--yes", action="store_true", help="download and install them (about 6 GB when all are missing)")
+    p.add_argument("--updates", action="store_true",
+                   help="also say which installed engines have a newer version (only asks; downloads nothing)")
     p.add_argument("--to", metavar="FOLDER",
                    help="put the engines in this folder from now on (remembered; default the plug-in's own folder)")
     p.set_defaults(run=cmd_install)

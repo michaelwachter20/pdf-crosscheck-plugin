@@ -97,6 +97,12 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   past its time loses all of it: EasyOCR used 61% of its time on a 228-page scan, so a book with twice the words a page
   could lose hours of reading. PDF_CROSSCHECK_PATIENCE=3 gives each engine three times the time for its pages (never
   less than the usual), for a queue of long books, where a stuck engine only holds the queue up.
+- **Install PDF engines can look for updates.** Check only said what was missing; an installed engine stayed at its
+  version for good. Ticking *Look for updates* (`install --updates`, updates.py) lists each installed package of the
+  engines' two Pythons beside the newest release the plug-in allows (no release candidates, nothing withdrawn), names
+  a newer one past that, and does the same for Poppler, Tesseract, the Java 21 and the Node engines. It only asks
+  pypi.org, GitHub, Eclipse Temurin and npm; nothing is downloaded or installed, and it says that an updated engine
+  reads every PDF again (its kept readings are filed under its version).
 - **A PDF with pages turned upright finds what it kept.** Readings are kept by the working copy's SHA-256, taken
   after sideways pages are turned; PDFium writes a new random file ID each time it saves, so a PDF with a sideways
   scan never found its kept readings: read again, or after a stop, it read everything anew (3 hours for a book's AI

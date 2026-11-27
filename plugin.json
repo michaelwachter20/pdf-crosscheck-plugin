@@ -34,6 +34,8 @@
      "module": "pdf_crosscheck", "command": "install", "job": "none", "long": true, "stop": "ask", "button": "Check",
      "fields": [{"option": "--yes", "label": "Download and install what's missing", "kind": "tick",
                  "help": "From pypi.org, download.pytorch.org, Eclipse Temurin, Poppler for Windows and npm; Tesseract through its own installer, which asks Windows first. It can take a while."},
+                {"option": "--updates", "label": "Look for updates", "kind": "tick",
+                 "help": "Also says which installed engines have a newer version: asks pypi.org, GitHub, Eclipse Temurin and npm which versions there are. Nothing is downloaded or installed. An updated engine reads every PDF again the next time."},
                 {"option": "--to", "label": "Where the engines go", "kind": "folder",
                  "help": "Empty: where they are now (at first, the plug-in's own folder). A folder chosen here is remembered, and an update of the plug-in doesn't throw its engines away. A folder that already has files in it gets a \"PDF Crosscheck engines\" folder inside it."}],
      "ai_confirm": "Download and install the PDF engines that are missing? Check first shows what they are and how big."}

@@ -405,5 +405,63 @@ def places_root() -> Path:
     return places.ROOT
 
 
+class UpdatesTest(unittest.TestCase):
+    """`install --updates` says which installed engines have a newer version; here the places it asks are stood in
+    for, so nothing goes out."""
+
+    def setUp(self):
+        import json
+        from unittest import mock
+
+        from pdf_crosscheck import updates
+
+        self.updates = updates
+        pypi = {"ocrmypdf": ["16.0.0", "17.14.2", "17.15.0", "17.16.0rc1", "18.0.0"],
+                "pymupdf": ["1.28.2", "2.0.0"], "pdfplumber": ["0.11.10"]}
+
+        def answer(url):
+            name = url.split("/pypi/")[1].split("/")[0]
+            if name == "pdfplumber":
+                raise OSError("no network")
+            return json.dumps({"releases": {v: [{"yanked": False}] for v in pypi[name]}}).encode()
+
+        self.patches = [mock.patch.object(install, "_get", answer),
+                        mock.patch.object(updates, "requirements",
+                                          lambda path: [("ocrmypdf", ">=16,<18"), ("pymupdf", ">=1.24,<2"),
+                                                        ("pdfplumber", ">=0.11,<0.12"), ("camelot-py", ">=1,<2")]),
+                        mock.patch.object(updates, "installed_versions",
+                                          lambda python, names: {"ocrmypdf": "17.14.2", "pymupdf": "1.28.2",
+                                                                 "pdfplumber": "0.11.10"}),
+                        mock.patch.object(updates.places, "python_in", lambda folder: Path(__file__))]
+        for patch in self.patches:
+            patch.start()
+
+    def tearDown(self):
+        for patch in self.patches:
+            patch.stop()
+
+    def test_newest_allowed_and_newer_past_it(self):
+        found = {u.name: u for u in self.updates.python_updates(".venv-engines", "engines.txt")}
+        self.assertEqual((found["ocrmypdf"].newest, found["ocrmypdf"].beyond, found["ocrmypdf"].due),
+                         ("17.15.0", "18.0.0", True), "no release candidate, nothing past <18 offered")
+        self.assertEqual((found["pymupdf"].due, found["pymupdf"].beyond), (False, "2.0.0"))
+        self.assertIn("couldn't be asked", found["pdfplumber"].problem)
+        self.assertFalse(found["camelot-py"].due)
+
+    def test_report_says_nothing_was_installed(self):
+        from unittest import mock
+
+        lines = []
+        with mock.patch.object(self.updates, "program_updates", list):
+            due = self.updates.report(lines.append)
+        text = "\n".join(lines)
+        self.assertEqual(due, 2, "ocrmypdf, once in each of the engines' two Pythons (stood in for here)")
+        self.assertIn("^ ocrmypdf 17.14.2 -> 17.15.0", text)
+        self.assertIn("(18.0.0 is out, past what the plug-in allows yet)", text)
+        self.assertIn("x camelot-py: not installed", text)
+        self.assertIn("Nothing was installed", text)
+        self.assertTrue(all(len(line) <= 100 for line in lines), "fits the window's results box")
+
+
 if __name__ == "__main__":
     unittest.main()
