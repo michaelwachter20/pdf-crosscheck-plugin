@@ -51,6 +51,10 @@ def available_camelot() -> tuple[bool, str]:
 
 
 def read_camelot(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
+    """Camelot's ruled tables, found in a picture of each page (engine="raster"). Camelot 2's own choice, "combined",
+    adds the PDF's drawn lines to the picture's, but in the sheet's frame: on a page that's the crop box of a larger
+    sheet every line came twice, a few points apart, and a 4 x 4 table came out 9 x 9; it also took a plat for a
+    27 x 20 table that the picture alone doesn't."""
     import camelot
 
     sizes, kinds = _sizes(infos), _kinds(infos)
@@ -58,7 +62,7 @@ def read_camelot(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRea
     found = {n: PageReading(n, *sizes[n]) for n in pages}
     scales = _sheet_scales(pdf, wanted)
     if wanted:
-        for table in camelot.read_pdf(str(pdf), pages=",".join(map(str, wanted)), flavor="lattice"):
+        for table in camelot.read_pdf(str(pdf), pages=",".join(map(str, wanted)), flavor="lattice", engine="raster"):
             number = int(table.page)
             height = sizes[number][1]
             sx, sy = scales.get(number, (1.0, 1.0))

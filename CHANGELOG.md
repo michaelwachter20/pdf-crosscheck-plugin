@@ -93,6 +93,14 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   - PyMuPDF 2 (from 1.28): the same words, boxes, sizes and boldness on 134 pages of three PDFs; its table finder no
     longer takes scraps of drawings and plats for tables and finds real ones 1.28 missed (a traverse's latitudes and
     departures, a list of acronyms).
+  - Camelot 2 (from 1.0.9), told to find lines in the page's picture only (`engine="raster"`): its new default adds
+    the PDF's drawn lines in another frame, so on a printed book's cropped page every line came twice and a 4 x 4
+    table came out 9 x 9. On 174 pages of five PDFs it finds the same tables in the same places, and no longer takes
+    a plat, a map or a screenshot for one.
+  - pypdf 7 (from 5.9; Camelot 1 held it back): split words come back whole ("Ver tical", "pur suant") and symbols
+    come through as themselves (27°43′19.5″, not `/uni00B0`), but some separate runs are run together: "3.Surveying",
+    and "Page 5 of 11" as "Page of 511". Overall it agrees with the other text readers more often (2,084 words apart
+    on 133 pages, against 2,243), and where it runs numbers together it's outvoted.
 - **LiteParse reads past the 1000th page.** It stops there unless told how many pages, and wasn't told: on a
   5,425-page law dictionary it gave 340,625 words where the other text readers gave 1.75 million, every page past the
   1000th empty. It's now given `--max-pages`.
