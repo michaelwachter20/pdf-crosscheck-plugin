@@ -147,6 +147,23 @@ def available_docling() -> tuple[bool, str]:
     return True, _version()
 
 
+def runs(pages: list[int]) -> list[tuple[int, int]]:
+    """The pages as runs of consecutive pages, each (first, last): Docling reads a page range, and given the range
+    from the first page asked for to the last it read every page between (pages 57, 87 and 111 of a scanned book:
+    55 pages OCR'd, and stopped for taking too long).
+
+    >>> runs([57, 87, 111]), runs([3, 4, 5, 9, 10]), runs([7])
+    ([(57, 57), (87, 87), (111, 111)], [(3, 5), (9, 10)], [(7, 7)])
+    """
+    found: list[list[int]] = []
+    for n in sorted(set(pages)):
+        if found and n == found[-1][1] + 1:
+            found[-1][1] = n
+        else:
+            found.append([n, n])
+    return [(a, b) for a, b in found]
+
+
 def read_docling(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
     from docling.datamodel.accelerator_options import AcceleratorOptions
     from docling.datamodel.base_models import InputFormat
@@ -160,8 +177,10 @@ def read_docling(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRea
     options.do_picture_classification = True
     options.accelerator_options = AcceleratorOptions(num_threads=_threads(), device="cpu")
     converter = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
-    result = converter.convert(str(pdf), page_range=(min(pages), max(pages)))
-    readings = _readings(result.document, pages, sizes)
+    readings = []
+    for first, last in runs(pages):
+        result = converter.convert(str(pdf), page_range=(first, last))
+        readings += _readings(result.document, [n for n in pages if first <= n <= last], sizes)
     # On a scan Docling's words are its OCR's (EasyOCR's family): it keeps its tables there, and no words.
     kinds = {i.page: i.kind for i in infos}
     for reading in readings:
