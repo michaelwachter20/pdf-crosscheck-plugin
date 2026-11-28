@@ -215,6 +215,13 @@ def available_granite_docling() -> tuple[bool, str]:
     return True, f"granite-docling-258M (docling {_version()})"
 
 
+# Generation for granite-docling: Docling's spec decodes greedily with no repetition penalty, and on a page of a deed
+# form's blanks the model wrote the same thing over and over until it ran out of room (701 seconds, then the page's
+# last two thirds missing, unsaid). Docling's own newer page conversion uses 1.05; with it the page took 102 seconds
+# and came out whole, and three dense pages of a handbook came out the same word for word.
+GRANITE_GENERATION = {"repetition_penalty": 1.05}
+
+
 def read_granite_docling(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
     from docling.datamodel import vlm_model_specs
     from docling.datamodel.base_models import InputFormat
@@ -226,8 +233,9 @@ def read_granite_docling(pdf: Path, pages: list[int], work: Path, infos) -> list
 
     torch.set_num_threads(_threads())
     sizes = {i.page: (i.width, i.height) for i in infos}
-    options = VlmPipelineOptions(vlm_options=vlm_model_specs.GRANITEDOCLING_TRANSFORMERS,
-                                 artifacts_path=str(_models(**GRANITE)))
+    spec = vlm_model_specs.GRANITEDOCLING_TRANSFORMERS
+    spec = spec.model_copy(update={"extra_generation_config": {**spec.extra_generation_config, **GRANITE_GENERATION}})
+    options = VlmPipelineOptions(vlm_options=spec, artifacts_path=str(_models(**GRANITE)))
     converter = DocumentConverter(format_options={
         InputFormat.PDF: PdfFormatOption(pipeline_cls=VlmPipeline, pipeline_options=options)})
     found = []
