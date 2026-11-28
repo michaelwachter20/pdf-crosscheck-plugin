@@ -380,6 +380,39 @@ class OcrmypdfPagesTest(unittest.TestCase):
         self.assertEqual([text for text, _top in where[4]], ["Swale", "4"], "on a larger sheet too")
 
 
+class TabulaFailedPageTest(unittest.TestCase):
+    """A page Tabula's Java fails on is noted as one it can't read, and the other pages are still read: on a handbook
+    with a rotated table, one page lost Tabula's reading of all 23. Tabula is stood in for, so no Java is needed."""
+
+    def test_the_other_pages_are_still_read(self):
+        try:
+            import tabula  # noqa: F401
+        except ImportError:
+            self.skipTest("tabula-py isn't installed")
+        import subprocess
+        from unittest import mock
+
+        from pdf_crosscheck.engines import tables
+        from pdf_crosscheck.model import LASTING
+        from pdf_crosscheck.pdfinfo import PageInfo
+
+        def stand_in(path, pages, **options):
+            if pages == 2:
+                raise subprocess.CalledProcessError(1, ["java"], stderr=b'Exception in thread "main" '
+                                                    b"java.lang.IllegalArgumentException: lines must be orthogonal\n")
+            return [{"left": 72, "top": 100, "width": 200, "height": 40,
+                     "data": [[{"left": 72, "top": 100, "width": 100, "height": 40, "text": f"MH-{pages}"},
+                               {"left": 172, "top": 100, "width": 100, "height": 40, "text": "107.95"}]]}]
+
+        infos = [PageInfo(n, 612, 792, "text", 0, 0.0) for n in (1, 2, 3)]
+        with mock.patch("tabula.read_pdf", stand_in), mock.patch.object(tables, "_java_on_path", lambda: True):
+            readings = tables.read_tabula(Path("any.pdf"), [1, 2, 3], Path("."), infos)
+        self.assertEqual([len(r.tables) for r in readings], [1, 0, 1])
+        self.assertEqual(readings[0].tables[0].texts, [["MH-1", "107.95"]])
+        self.assertEqual(readings[1].note, LASTING + "java.lang.IllegalArgumentException: lines must be orthogonal")
+        self.assertEqual([r.note for r in (readings[0], readings[2])], ["", ""])
+
+
 class LiteparseLongPdfTest(unittest.TestCase):
     """LiteParse reads past the 1000th page: it stops there unless told how many, and a 5,425-page book came back with
     four fifths of its pages empty."""

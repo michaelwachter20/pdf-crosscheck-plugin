@@ -16,7 +16,7 @@ import os
 from pathlib import Path
 
 from .. import programs
-from ..model import PageReading, TableGrid
+from ..model import LASTING, PageReading, TableGrid
 from . import render
 
 
@@ -111,15 +111,40 @@ def available_tabula() -> tuple[bool, str]:
 TABULA_JAVA = ["-Dstdout.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8"]
 
 
+def _java_failure(error) -> str:
+    """The line of a failed Tabula run's Java output that says what went wrong (its exception), or its exit code.
+
+    >>> class Failed: returncode, stderr = 1, b'Exception in thread "main" java.lang.IllegalArgumentException: lines must be orthogonal\\n\\tat technology.tabula.Ruling'
+    >>> _java_failure(Failed())
+    'java.lang.IllegalArgumentException: lines must be orthogonal'
+    """
+    said = getattr(error, "stderr", b"") or b""
+    said = said.decode("utf-8", "replace") if isinstance(said, bytes) else str(said)
+    for line in said.splitlines():
+        if "Exception" in line:
+            return line.split('"main"', 1)[-1].strip()[:200]
+    return f"Tabula stopped with exit code {getattr(error, 'returncode', '?')}"
+
+
 def read_tabula(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
+    """Tabula's ruled tables (lattice), a page at a time. A page Tabula itself fails on (its Java stops: "lines must be
+    orthogonal" on a page with a slanted ruling) is noted and left, and the other pages are still read: one such page
+    used to lose Tabula's reading of the whole book."""
+    import subprocess
+
     import tabula
 
     _java_on_path()
     sizes, kinds = _sizes(infos), _kinds(infos)
     found = {n: PageReading(n, *sizes[n]) for n in pages}
     for number in [n for n in pages if kinds.get(n) != "scan"]:
-        for table in tabula.read_pdf(str(pdf), pages=number, lattice=True, output_format="json", silent=True,
-                                     java_options=list(TABULA_JAVA)) or []:
+        try:
+            tables = tabula.read_pdf(str(pdf), pages=number, lattice=True, output_format="json", silent=True,
+                                     java_options=list(TABULA_JAVA)) or []
+        except subprocess.CalledProcessError as error:
+            found[number].note = LASTING + _java_failure(error)
+            continue
+        for table in tables:
             rows, texts = [], []
             for row in table.get("data", []):
                 cells = [c for c in row if c.get("width", 0) > 0 and c.get("height", 0) > 0]

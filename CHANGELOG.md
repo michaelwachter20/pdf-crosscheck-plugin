@@ -112,6 +112,10 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   - transformers 5 (from 4.57; Florence-2, Docling's models), with docling-ibm-models 4.0.5 (4.0.4 held
     huggingface_hub below the 2 that transformers 5 needs): Docling, EasyOCR and Florence-2 read the same words,
     tables and descriptions on eight pages of three PDFs.
+- **One page Tabula fails on no longer loses the whole book's.** On a rotated table with a slanted ruling line,
+  Tabula's Java stops ("lines must be orthogonal"), and that one page of a 23-page handbook left Tabula out of the
+  whole reading. The page is now noted as one Tabula can't read and the others are read; a note like that, which
+  reading again won't change, doesn't stop the reading being kept (a timeout still does).
 - **Docling reads only the pages it's given.** It was handed the range from the first page to the last, so pages
   57, 87 and 111 of a scanned book had it OCR every page between (55) in the time allowed for 3, and it was stopped.
   It now reads each run of consecutive pages on its own: those 3 pages took 87 seconds.

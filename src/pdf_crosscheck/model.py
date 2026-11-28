@@ -43,6 +43,11 @@ class TableGrid:
     texts: list[list[str]] = field(default_factory=list)
 
 
+# A page note that starts with this is an engine's own failure on that page that reading it again won't change (Tabula
+# on a slanted ruling line). Other notes (a timeout, a process that died) have the page read again next time.
+LASTING = "this engine can't read this page: "
+
+
 @dataclass
 class PageReading:
     """What one engine read on one page (pages are numbered from 1)."""

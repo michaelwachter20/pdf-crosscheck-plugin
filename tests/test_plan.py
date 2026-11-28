@@ -19,8 +19,9 @@ def load_tests(loader, tests, ignore):
     tests.addTests(doctest.DocTestSuite(more_text))
     tests.addTests(doctest.DocTestSuite(cli))
     tests.addTests(doctest.DocTestSuite(progress))
-    from pdf_crosscheck.engines import docling_engines
+    from pdf_crosscheck.engines import docling_engines, tables
     tests.addTests(doctest.DocTestSuite(docling_engines))
+    tests.addTests(doctest.DocTestSuite(tables))
     return tests
 
 

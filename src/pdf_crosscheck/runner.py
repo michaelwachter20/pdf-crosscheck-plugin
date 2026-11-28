@@ -29,7 +29,7 @@ from . import machine, pdfinfo
 from .engines import ROOT, Engine, model_env
 from .places import LIGHT, python_in
 from .limits import MemoryCap
-from .model import EngineResult, PageReading
+from .model import LASTING, EngineResult, PageReading
 
 MARGIN_GB = 0.75            # memory left for Windows and everything else when an engine is capped
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -325,12 +325,25 @@ def run_engine(engine: Engine, work: Path, copy: Path, digest: str, pages: list[
                                                     note=problems[0]))
             result.pages.sort(key=lambda pg: pg.page)
     result.version = result.version or version
-    complete = result.pages and len(result.pages) == len(pages) and not any(pg.note for pg in result.pages)
-    if not result.problem and use_cache and complete:
+    if use_cache and worth_keeping(result, pages):
         target = cache_file(digest, engine, result.version, pages)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(result.to_dict()), encoding="utf-8")
     return result
+
+
+def worth_keeping(result: EngineResult, pages: list[int]) -> bool:
+    """Whether an engine's reading is kept for next time: every page there, and none with a note that reading it again
+    could change (a timeout, a process that died). A page the engine itself can't read (LASTING) doesn't stop it.
+
+    >>> def reading(*notes): return EngineResult("tabula", "2.11", [PageReading(n, 612, 792, note=s) for n, s in enumerate(notes, 1)])
+    >>> worth_keeping(reading("", ""), [1, 2]), worth_keeping(reading("", LASTING + "lines must be orthogonal"), [1, 2])
+    (True, True)
+    >>> worth_keeping(reading("", "it timed out"), [1, 2]), worth_keeping(reading(""), [1, 2])
+    (False, False)
+    """
+    return (not result.problem and bool(result.pages) and len(result.pages) == len(pages)
+            and not any(pg.note and not pg.note.startswith(LASTING) for pg in result.pages))
 
 
 def remove_work(work: Path) -> None:
