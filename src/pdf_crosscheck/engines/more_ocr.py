@@ -1,7 +1,7 @@
 """More OCR engines, each from a different family:
 
 - **OCRmyPDF**: straightens each page, then OCRs it with Tesseract (one family with Tesseract: on a tilted scan its
-  reading is often that family's better one). Its output PDF's text layer is read back with pdfplumber, for boxes.
+  reading is often that family's better one). Its output PDF's text layer is read back with PDFium, for boxes.
   It reads the PDF, not the shared pictures, so it skips a faded page (render.py cleans those): there it would be
   Tesseract on the faded scan, while Tesseract itself reads the cleaned picture (on a made-up faded photocopy, 67% of
   the right words against 80%), and being the family's heavier member its reading would speak for both.
@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 from .. import programs
-from .textlayer import _is_turned, _turned_words
+from .textlayer import read_pypdfium2
 from ..model import PageReading, Word, words_from_line
 from . import MODELS as ENGINE_MODELS
 from . import render
@@ -90,7 +90,6 @@ def read_ocrmypdf(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRe
     """OCRmyPDF on the given pages, every page OCR'd afresh (--force-ocr: the text layer is set aside, so its vote is
     its OCR alone), straightened (--deskew); its output's words read back with their boxes."""
     import ocrmypdf
-    import pdfplumber
 
     _tesseract_on_path()
     sizes = _sizes(infos)
@@ -107,16 +106,12 @@ def read_ocrmypdf(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRe
         just_pages(pdf, pages, part)
         ocrmypdf.ocr(str(part), str(out), force_ocr=True, deskew=True, output_type="pdf", progress_bar=False,
                      jobs=_threads(), optimize=0, language=["eng"])
-        with pdfplumber.open(str(out)) as doc:
-            for page, number in zip(doc.pages, pages):
-                # Text Tesseract found turned (a note up a margin) is set turned in the output: read along its
-                # direction, as pdfplumber's own reader does (textlayer._turned_words), not backwards.
-                turned = [c for c in page.chars if _is_turned(c)]
-                level = page.filter(lambda o: o.get("object_type") != "char" or not _is_turned(o)) if turned else page
-                words = _turned_words(turned) + [
-                    Word(w["text"], (round(w["x0"], 2), round(w["top"], 2), round(w["x1"], 2), round(w["bottom"], 2)))
-                    for w in level.extract_words()]
-                found.append(PageReading(number, *sizes[number], words))
+        # Its words are read back with PDFium, which joins characters at the spaces OCRmyPDF wrote between words, in
+        # the order it wrote them (a turned note up a margin too). pdfplumber joins them by how close they sit, and
+        # OCRmyPDF spaces a word's letters wider than that: on a two-page book scan 1,489 of its 1,917 "words" were
+        # single letters ("p o i n t i s s e t"), against 762 words read with PDFium.
+        for reading, number in zip(read_pypdfium2(out, list(range(1, len(pages) + 1)), work, []), pages):
+            found.append(PageReading(number, *sizes[number], reading.words))
     return sorted(found, key=lambda r: r.page)
 
 

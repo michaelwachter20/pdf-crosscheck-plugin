@@ -372,12 +372,41 @@ class OcrmypdfPagesTest(unittest.TestCase):
             infos = [PageInfo(n, makepdf.WIDTH, makepdf.HEIGHT, "scan", 0, 0.0) for n in range(1, 5)]
             with mock.patch("ocrmypdf.ocr", copy):
                 readings = more_ocr.read_ocrmypdf(pdf, [2, 4], Path(folder), infos)
-            with pdfplumber.open(str(pdf)) as doc:
-                where = {n: [(w["text"], round(w["top"], 2)) for w in doc.pages[n - 1].extract_words()] for n in (2, 4)}
+            from pdf_crosscheck.engines import textlayer
+            where = {r.page: [(w.text, w.box[1]) for w in r.words]
+                     for r in textlayer.read_pypdfium2(pdf, [2, 4], Path(folder), infos)}
         self.assertEqual(given, [(2, None)], "a PDF of the 2 pages, all of it OCR'd")
         self.assertEqual([r.page for r in readings], [2, 4])
         self.assertEqual({r.page: [(w.text, w.box[1]) for w in r.words] for r in readings}, where)
         self.assertEqual([text for text, _top in where[4]], ["Swale", "4"], "on a larger sheet too")
+
+    def test_letters_spaced_wide_stay_words(self):
+        """OCRmyPDF sets a word's letters further apart than pdfplumber joins (its words were read back with it): on a
+        two-page book scan, "a point is set at the exact" came out "p o i n t i s s e t a t t h e e x a c t". Here a
+        line is written with 4 points between its letters, as OCRmyPDF's text layer is, and its OCR is a copy."""
+        try:
+            import ocrmypdf  # noqa: F401
+        except ImportError:
+            self.skipTest("OCRmyPDF isn't installed")
+        import shutil
+        from unittest import mock
+
+        import pdfplumber
+        from pdf_crosscheck.engines import more_ocr
+        from pdf_crosscheck.pdfinfo import PageInfo
+
+        line = "a point is set at the exact mid-point"
+        with tempfile.TemporaryDirectory(prefix="pdf-crosscheck-test-") as folder:
+            page = makepdf.Page()
+            page.ops.append(b"BT /F1 11.00 Tf 4.00 Tc 72.00 600.00 Td (" + line.encode() + b") Tj ET")
+            pdf = makepdf.write([page], Path(folder) / "spaced.pdf")
+            with pdfplumber.open(str(pdf)) as doc:
+                apart = [w["text"] for w in doc.pages[0].extract_words()]
+            infos = [PageInfo(1, makepdf.WIDTH, makepdf.HEIGHT, "scan", 0, 0.0)]
+            with mock.patch("ocrmypdf.ocr", lambda source, out, **options: shutil.copy(source, out)):
+                readings = more_ocr.read_ocrmypdf(pdf, [1], Path(folder), infos)
+        self.assertGreater(len(apart), len(line.split()), "pdfplumber splits this line's words into letters")
+        self.assertEqual([w.text for w in readings[0].words], line.split())
 
 
 class TabulaFailedPageTest(unittest.TestCase):

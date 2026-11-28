@@ -116,6 +116,14 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   Tabula's Java stops ("lines must be orthogonal"), and that one page of a 23-page handbook left Tabula out of the
   whole reading. The page is now noted as one Tabula can't read and the others are read; a note like that, which
   reading again won't change, doesn't stop the reading being kept (a timeout still does).
+- **OCRmyPDF's words stay words.** Its output's text was read back with pdfplumber, which joins letters into a word
+  by how close they sit, and OCRmyPDF sets a word's letters further apart than that: on a two-page book scan 1,489
+  of its 1,917 words were single letters, and one line reached the Markdown unmarked as "p o i n t i s s e t a t
+  t h e e x a c t". It's now read back with PDFium, which joins letters at the spaces OCRmyPDF wrote (762 words).
+- **granite-docling doesn't loop.** Docling's settings for it decode greedily with no repetition penalty, and on a
+  page of a deed form's blanks it wrote the same thing until it ran out of room: 701 seconds, and the page's last two
+  thirds missing without a word said. With Docling's own newer penalty (1.05) the page took 102 seconds and came out
+  whole; three dense handbook pages came out the same, word for word.
 - **Docling OCRs scans only.** Its OCR was turned on for every page of a reading once any page had a picture, and on
   a page with a text layer its OCR's words replaced the text layer's: three pages of a born-digital handbook came out
   with 30 errors that voted as a text reader's ("However;" and "consideration:" for full stops, "ofhouseholds",
