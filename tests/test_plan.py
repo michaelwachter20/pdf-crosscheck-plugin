@@ -22,6 +22,8 @@ def load_tests(loader, tests, ignore):
     from pdf_crosscheck.engines import docling_engines, tables
     tests.addTests(doctest.DocTestSuite(docling_engines))
     tests.addTests(doctest.DocTestSuite(tables))
+    from pdf_crosscheck import wordlist
+    tests.addTests(doctest.DocTestSuite(wordlist))
     return tests
 
 

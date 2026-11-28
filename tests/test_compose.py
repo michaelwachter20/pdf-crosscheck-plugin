@@ -78,6 +78,46 @@ class OcrCheckTest(unittest.TestCase):
         self.assertFalse(any(s.flagged for s in segs))
 
 
+class BrokenFontTest(unittest.TestCase):
+    """A textbook's math font stores "(" as "1": across its pages the picture keeps contradicting that font, so it's
+    distrusted and the OCR readings decide its words, while the body font's stand."""
+
+    def setUp(self):
+        info = PageInfo(1, 600, 800, "text", 500, 0.0)
+        body = [("azimuth", (100 + 60 * (i % 5), 100 + 12 * (i // 5), 150 + 60 * (i % 5), 110 + 12 * (i // 5)),
+                 ("Times",)) for i in range(40)]
+        broken = [("1317°17'00\"2", (100, 300 + 20 * i, 180, 310 + 20 * i), ("Times", "MathPi")) for i in range(4)]
+        layer = [Word(t, box, fonts=fonts) for t, box, fonts in body + broken]
+        seen = [Word(t if (t, b, f) in body else "(317°17'00\")", b) for t, b, f in body + broken]
+        self.infos = [info]
+        self.results = {"pdfplumber": EngineResult("pdfplumber", "1", [PageReading(1, 600, 800, layer)]),
+                        "pymupdf": EngineResult("pymupdf", "1", [PageReading(1, 600, 800,
+                                                [Word(w.text, w.box) for w in layer])])}
+        for engine in ("tesseract", "windows-ocr", "onnxtr"):
+            self.results[engine] = EngineResult(engine, "1", [PageReading(1, 600, 800,
+                                                [Word(w.text, w.box) for w in seen])])
+
+    def test_the_broken_font_is_distrusted_and_marked(self):
+        checks = compose.font_checks(self.results, self.infos)
+        self.assertEqual(compose.distrusted_fonts(checks), ["MathPi"])
+        self.assertEqual(checks["Times"][:2], (44, 4), "the body font's own words all agreed")
+        compose.mark_distrusted(self.results, self.infos, ["MathPi"])
+        marked = [w.text for r in ("pdfplumber", "pymupdf") for w in self.results[r].pages[0].words
+                  if w.text.startswith(compose.align.DISTRUSTED)]
+        self.assertEqual(len(marked), 8, "both text readers' words in that font")
+
+    def test_ocr_decides_a_distrusted_word(self):
+        compose.mark_distrusted(self.results, self.infos, ["MathPi"])
+        layer = [w.text for w in self.results["pdfplumber"].pages[0].words][40:41]
+        picture = ["(317°17'00\")"]
+        segs = vote(Voter("pdfplumber", "pdfminer", 1.0, layer),
+                    [Voter("pymupdf", "mupdf", 1.0, [w.text for w in self.results["pymupdf"].pages[0].words][40:41]),
+                     Voter("tesseract", "tesseract", 0.3, picture, ocr=True),
+                     Voter("windows-ocr", "windows", 0.3, picture, ocr=True),
+                     Voter("onnxtr", "doctr", 0.3, picture, ocr=True)])
+        self.assertEqual([w for s in segs for w in s.chosen], picture)
+
+
 class PlaceholderTest(unittest.TestCase):
     """Page 177 of a surveying book: an absolute value whose bars have no character in the text layer."""
 

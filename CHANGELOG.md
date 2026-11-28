@@ -116,6 +116,24 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   Tabula's Java stops ("lines must be orthogonal"), and that one page of a 23-page handbook left Tabula out of the
   whole reading. The page is now noted as one Tabula can't read and the others are read; a note like that, which
   reading again won't change, doesn't stop the reading being kept (a timeout still does).
+- **A font whose text map is broken is caught.** A font can store its glyphs as the wrong characters: a textbook's
+  math font stores "(" as "1" and ")" as "2", so "(317°17′00″)" read "1317°17′00″2" in all eight text readers and
+  outvoted every OCR engine, which read it right. Each font is now checked against the page's picture: where three
+  or more OCR families read one of its words alike, that's a check. A font the picture contradicts three times or
+  more, in a quarter of its checks or more, is distrusted, and the OCR readings decide its words, as where a glyph
+  has no character at all. On 12 pages of the textbook the body font disagreed with OCR on 0.3% of 4,318 words and
+  no sound font on more than 8.5%; the math font on 100%, and a heading font storing "lanD" for LAND on 94%. A word
+  with a letter OCR can't read (φ, λ) counts against no font. The review lists the fonts distrusted, with examples.
+- **A sign or a Greek letter some readers saw is kept.** OCR drops a degree or prime sign, a minus, a plus-minus far
+  more often than it adds one, and never makes up a Greek letter: the reading with the sign wins where two families
+  or more saw it, and one with "δ" over "d" where one did ("dW" and "dl" in an equation were "δW" and "δl").
+- **A word list.** Tesseract's own English dictionary (172,664 words of small letters), written out from the
+  Tesseract on the computer the first time it's wanted, into the engines' `models\wordlist`. Where readers disagree
+  and the winner has a word of small letters that's neither in it nor common in the document ("sometines"), a
+  reading of real words with a third of the winner's weight or more is written instead (still marked). A line-end
+  hyphen is kept when the joined word isn't a word but both halves are ("north-south", not "northsouth").
+- **″ and " are the same.** The comparison's Unicode step wrote a double prime as two single ones before making it a
+  plain quote, so a text layer's 30.506″ and OCR's 30.506" never agreed.
 - **OCRmyPDF's words stay words.** Its output's text was read back with pdfplumber, which joins letters into a word
   by how close they sit, and OCRmyPDF sets a word's letters further apart than that: on a two-page book scan 1,489
   of its 1,917 words were single letters, and one line reached the Markdown unmarked as "p o i n t i s s e t a t

@@ -83,6 +83,12 @@ _FRACTION = re.compile(r"^(.*?\d)(1/2)([°\"'*?]?)$")
 VOCABULARY: dict[str, int] = {}
 FAMILIAR_TIMES = 4       # ... used at least this many times as often as the majority's spelling's words
 FAMILIAR_LEAST = 10      # ... and at least this many times in all
+# English words (wordlist.words(): Tesseract's dictionary), set by compose.compose; empty otherwise, and then no word
+# is unknown. Where readings disagree and the winner has a word of small letters that's neither in it nor used
+# FAMILIAR_LEAST times in the document ("sometines", "nla"), a reading of only known words that has WORD_SHARE of
+# the winner's weight or more is written instead (the place is still marked: it was a disagreement).
+WORDS: frozenset[str] = frozenset()
+WORD_SHARE = 1 / 3
 # What OCR makes of "½" (and of the degree sign after it), in the same place.
 FRACTION_MISREADS = re.compile(r"^(?:1/2|%|4|y2|v2|12|72)[°\"'0*?]?$", re.IGNORECASE)
 
@@ -352,6 +358,85 @@ def _key(words: list[str]) -> str:
     return _GLUE.sub("", "".join(_bare(w) for w in words))
 
 
+# Signs OCR drops far more often than it adds (as compared, tokens.normalize: ′ is ', ″ is ", − is -), and Greek
+# letters with the Latin letter OCR or a font map reads them as.
+SIGNS = "°'\"±-"
+_GREEK_AS_LATIN = str.maketrans({"δ": "d", "α": "a", "μ": "u", "ε": "e", "ν": "v", "ρ": "p", "τ": "t", "ω": "w",
+                                 "ι": "i", "κ": "k", "χ": "x", "ο": "o", "β": "B", "γ": "y", "η": "n"})
+SIGN_FAMILIES = 2            # families that must have seen a sign for it to beat the reading without it
+
+
+def _plain(key: str) -> str:
+    return "".join(c for c in key.translate(_GREEK_AS_LATIN) if c not in SIGNS)
+
+
+def _greek(key: str) -> int:
+    return sum(1 for c in key if c in "δαμενρτωικχοβγη")
+
+
+def unknown_words(words: list[str]) -> int:
+    """How many of the words are of small letters and neither in WORDS nor used FAMILIAR_LEAST times in the document.
+
+    >>> import pdf_crosscheck.align as a; a.WORDS = frozenset({"sometimes", "the"}); a.VOCABULARY.update({"geoid": 30})
+    >>> r = [unknown_words(w) for w in (["sometines"], ["Sometimes", "the"], ["geoid"], ["n/a", "Waldo"])]
+    >>> a.WORDS = frozenset(); a.VOCABULARY.clear(); r
+    [1, 0, 0, 0]
+    """
+    from .wordlist import unknown
+
+    return sum(1 for w in words if unknown(w, WORDS) and VOCABULARY.get(_bare(w).lower(), 0) < FAMILIAR_LEAST)
+
+
+def known_reading(readings: dict[str, list[str]], score: dict[str, float], winner: str) -> str | None:
+    """The reading to write instead of `winner` when the winner has an unknown word and another reading, of known
+    words only and with WORD_SHARE of the winner's weight or more, is there; None otherwise.
+
+    >>> import pdf_crosscheck.align as a; a.WORDS = frozenset({"sometimes", "n"})
+    >>> r = (known_reading({"sometines": ["sometines"], "sometimes": ["sometimes"]}, {"sometines": 0.6, "sometimes": 0.3},
+    ...                    "sometines"), known_reading({"nla": ["nla"], "n/a": ["n/a"]}, {"nla": 0.9, "n/a": 0.1}, "nla"))
+    >>> a.WORDS = frozenset(); r
+    ('sometimes', None)
+    """
+    if not WORDS or not unknown_words(readings[winner]):
+        return None
+    fits = [k for k, words in readings.items() if k != winner and words and not unknown_words(words)
+            and any(c.isalpha() for w in words for c in w) and score.get(k, 0) >= WORD_SHARE * score[winner]]
+    return max(fits, key=lambda k: score[k], default=None)
+
+
+def richer(keys: dict[str, str], winner: str) -> str | None:
+    """The reading to choose over `winner` when it's the winner with a sign added or a Latin letter its Greek one,
+    or None. OCR engines drop a degree or prime sign, a minus, a plus-minus far more often than they add one, and
+    never make up a Greek letter in English text; a font map that stores "δ" as "d" makes every text reader say "d".
+    So the reading with the sign wins when SIGN_FAMILIES or more families saw it, and a Greek letter wins when one did.
+
+    >>> richer({"t": "8", "o": '8°', "w": '8°', "r": "8"}, "8"), richer({"t": "8", "o": '8°'}, "8")
+    ('8°', None)
+    >>> richer({"t": "dW", "w": "dW", "r": "δW"}, "dW"), richer({"t": "dW", "r": "dX"}, "dW")
+    ('δW', None)
+    """
+    behind: dict[str, int] = {}
+    for key in keys.values():
+        behind[key] = behind.get(key, 0) + 1
+    plain, best = _plain(winner), None
+    if not any(c.isalnum() for c in plain):
+        return None             # a sign alone (a speck read as a prime) never beats nothing
+    for key, families in behind.items():
+        if key == winner or _plain(key) != plain:
+            continue
+        more_signs = sum(c in SIGNS for c in key) > sum(c in SIGNS for c in winner)
+        more_greek = _greek(key) > _greek(winner)
+        if (more_greek or (more_signs and families >= SIGN_FAMILIES)) and (
+                best is None or (_greek(key), sum(c in SIGNS for c in key), families)
+                > (_greek(best), sum(c in SIGNS for c in best), behind[best])):
+            best = key
+    return best
+
+
+# Put before a text reader's word set in a font whose text the page's picture keeps contradicting (compose.
+# distrusted_fonts): a private-use character, so the word counts as a placeholder (the text layer is broken there and
+# the OCR readings decide), and taken off again before anything is written.
+DISTRUSTED = ""
 _PLACEHOLDER = re.compile(r"\(cid:\d+\)|^/[A-Za-z]{1,4}\d{2,}$|[-�\x00-\x08\x0b\x0e-\x1f\x7f]")
 
 
@@ -420,8 +505,15 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
         keys.update({e: fraction[0] for e in fraction[1]})
         moved = moved + joined
         score, winner = tally()
+    # A sign or a Greek letter some readers saw beats the same reading without it (see richer).
+    winner = richer(keys, winner) or winner
     total = sum(score.values()) or 1.0
     agreement = round(score[winner] / total, 3)
+    # Where they disagree, a reading of real words beats a winner with a word that isn't one (see WORDS).
+    if agreement < AGREE_IMPORTANT:
+        winner = known_reading({k: next(spans[e][1] for e, kk in keys.items() if kk == k) for k in set(keys.values())},
+                               score, winner) or winner
+        agreement = round(score[winner] / total, 3)
     # The spelling chosen is the one most of the winning readers share word for word (so "CO 4 for the" wins over
     # one reader's "CO4for the", and "robin.lee@example.com", which every reader but one has, over a reader's
     # "robin lee@example com"), then a clean one (no full stop glued where a space was: "4 for", not one reader's
@@ -437,7 +529,7 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
             and familiar(spans[usual][1]) >= max(FAMILIAR_LEAST, FAMILIAR_TIMES * familiar(spans[speaker][1]))
             and not (_GLUE.search(" ".join(spans[usual][1])) and not _GLUE.search(" ".join(spans[speaker][1])))):
         speaker = usual
-    readings = {e: " ".join(spans[e][0]) for e in everyone}
+    readings = {e: " ".join(spans[e][0]).replace(DISTRUSTED, "") for e in everyone}
     # Whether a place holds an important word: on a page with a text layer, by the text layer's readings and the
     # winner (one OCR engine reading "III" as "111" doesn't make it a number); on a scan, by every reading.
     judges = [e for e in best_of_family.values() if not voters[e].ocr] or list(best_of_family.values())
@@ -456,5 +548,6 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
     if (not flagged and ocr_families >= BROAD and len(ocr_keys) == 1 and winner not in ocr_keys
             and all(not voters[e].ocr for e in keys if keys[e] == winner)):
         flagged = True
-    return Segment(a, b, list(spans[speaker][0]), agreement, readings, families, is_important, flagged, speaker,
+    chosen = [w.replace(DISTRUSTED, "") for w in spans[speaker][0]]
+    return Segment(a, b, chosen, agreement, readings, families, is_important, flagged, speaker,
                    (spans[speaker][2], spans[speaker][3]))

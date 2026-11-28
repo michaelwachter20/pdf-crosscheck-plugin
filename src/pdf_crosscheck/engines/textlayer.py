@@ -97,8 +97,9 @@ def read_pdfplumber(pdf: Path, pages: list[int], work: Path, infos) -> list[Page
                 chars = w.get("chars") or []
                 sizes = sorted(float(c.get("size", 0)) for c in chars) or [0.0]
                 bold = sum("bold" in str(c.get("fontname", "")).lower() for c in chars) > len(chars) / 2
+                fonts = tuple(sorted({str(c.get("fontname", "")) for c in chars} - {""}))
                 words.append(Word(w["text"], _box(w["x0"], w["top"], w["x1"], w["bottom"]),
-                                  size=round(sizes[len(sizes) // 2], 2), bold=bold))
+                                  size=round(sizes[len(sizes) // 2], 2), bold=bold, fonts=fonts))
             tables = []
             for table in page.find_tables():
                 rows = [[_box(*cell) if cell else None for cell in row.cells] for row in table.rows]

@@ -29,10 +29,13 @@ def normalize(text: str) -> str:
     """The word as compared: Unicode compatibility form (ligatures split, full-width digits plain), quotes and dashes
     made plain, invisible characters dropped, outer spaces trimmed. Case is kept: "CO" and "co" differ on drawings.
 
-    >>> normalize("ﬁnal"), normalize("12–16"), normalize("“MH-3”"), normalize("con­crete")
-    ('final', '12-16', '"MH-3"', 'concrete')
+    The quotes and primes are made plain before the compatibility form too, which would otherwise write a double
+    prime as two single ones: 30.506″ (a text layer's) and 30.506" (OCR's) are the same.
+
+    >>> normalize("ﬁnal"), normalize("12–16"), normalize("“MH-3”"), normalize("con­crete"), normalize("30.506″")
+    ('final', '12-16', '"MH-3"', 'concrete', '30.506"')
     """
-    return unicodedata.normalize("NFKC", text).translate(_SAME).strip()
+    return unicodedata.normalize("NFKC", text.translate(_SAME)).translate(_SAME).strip()
 
 
 _LOOKALIKE = str.maketrans({"\ua78f": "\u00b7"})

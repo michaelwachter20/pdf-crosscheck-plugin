@@ -47,7 +47,7 @@ import re
 import statistics
 from dataclasses import dataclass, field
 
-from . import align
+from . import align, wordlist
 from .engines import ENGINES, SCAN_TABLES, STRUCTURE_OCR, STRUCTURE_TABLES, STRUCTURE_TEXT, TEXT_TABLES
 from .model import Box, EngineResult, PageReading, TableGrid, Word, inside
 from .pdfinfo import PageInfo
@@ -353,6 +353,7 @@ class Document:
     flags: list[Flag]
     engines: dict[str, EngineResult]
     heading_sizes: list[float] = field(default_factory=list)
+    fonts: list[tuple[str, int, int, list[str]]] = field(default_factory=list)   # distrusted: checked, contradicted
 
 
 # --- order -----------------------------------------------------------------------------------------------------------
@@ -853,16 +854,18 @@ def mark_misreads(pages: list["PageDoc"], flags: list[Flag], least: int = 3) -> 
                 page.flags += 1
 
 
-def rehyphenate(pages: list["PageDoc"]) -> None:
+def rehyphenate(pages: list["PageDoc"], words: frozenset[str] = frozenset()) -> None:
     """Give back the hyphen of a word joined at a line end when the document has that word with its hyphen
     elsewhere ("cross-" + "section" is "cross-section" in a book that writes cross-section mid-line), unless it also
-    has it without one. A line-end hyphen is usually only the break ("com-pass"), so with no such evidence the word
-    stays joined.
+    has it without one; or, when it doesn't have it either way, when the joined word isn't in the word list `words`
+    (wordlist.py) but both halves are ("north-" + "south": "northsouth" is no word, "north" and "south" are). A
+    line-end hyphen is usually only the break ("com-pass"), so with no such evidence the word stays joined.
 
-    >>> page = PageDoc(1, "text", [Element("paragraph", 0, [Token("cross-section"), Token("crosssection", hyphen=5)])],
-    ...                {})
-    >>> rehyphenate([page]); [t.text for t in page.elements[0].tokens]
-    ['cross-section', 'cross-section']
+    >>> page = PageDoc(1, "text", [Element("paragraph", 0, [Token("cross-section"), Token("crosssection", hyphen=5),
+    ...                Token("northsouth,", hyphen=5), Token("compass", hyphen=3)])], {})
+    >>> rehyphenate([page], frozenset({"north", "south", "compass", "com", "pass"}))
+    >>> [t.text for t in page.elements[0].tokens]
+    ['cross-section', 'cross-section', 'north-south,', 'compass']
     """
     seen: set[str] = set()
     for page in pages:
@@ -875,7 +878,9 @@ def rehyphenate(pages: list["PageDoc"]) -> None:
             for token in element_tokens(element):
                 if token.hyphen:
                     hyphenated = token.text[:token.hyphen] + "-" + token.text[token.hyphen:]
-                    if _bare_word(hyphenated) in seen and _bare_word(token.text) not in seen:
+                    joined, halves = _bare_word(token.text), _bare_word(hyphenated).split("-", 1)
+                    if joined not in seen and (_bare_word(hyphenated) in seen or (
+                            words and joined not in words and all(h in words for h in halves))):
                         token.text = hyphenated
                     token.hyphen = 0
 
@@ -1337,6 +1342,99 @@ def vocabulary(results: dict[str, EngineResult]) -> dict[str, int]:
     return counts
 
 
+# --- a font whose text map is broken ---------------------------------------------------------------------------------
+# A font can map its glyphs to the wrong characters: a math font storing "(" as "1" and ")" as "2", so "(317°17'00")"
+# reads "1317°17'00"2" in every text reader alike, and "δW" reads "dW". The page looks right; its text doesn't. Each
+# font is checked against the page's picture: a word the text layer has in it, where FONT_OCR or more OCR families
+# read the same thing there (and no other reading there has two families behind it), is a check. A font whose words they contradict FONT_WRONG times or more, and in
+# FONT_SHARE of its checks or more, is distrusted: its words are marked (align.DISTRUSTED) in every text reader that
+# says where its words are, so the OCR readings decide them, as where a glyph has no character at all. A sound font
+# agrees with OCR all but rarely (a body font on 400 pages of a textbook: a handful of words in thousands).
+FONT_OCR = 3
+FONT_WRONG = 3
+FONT_SHARE = 0.25
+FONT_READER = "pdfplumber"        # the text reader that says which fonts a word is set in
+FONT_CHECKABLE = re.compile(r"^[\x21-\x7e°]+$")   # a word of plain characters (and degree signs), as compared
+
+
+def font_checks(results: dict[str, EngineResult], infos: list[PageInfo]) -> dict[str, tuple[int, int, list[str]]]:
+    """For each font: (words checked, words the OCR readings contradicted, a few of those, "text / OCR")."""
+    reader = results.get(FONT_READER)
+    if reader is None:
+        return {}
+    kinds = {i.page: i.kind for i in infos}
+    families: dict[str, str] = {}                     # the first OCR engine of each family, in the registry's order
+    for engine in results:
+        if engine in ENGINES and ENGINES[engine].kind == "ocr":
+            families.setdefault(ENGINES[engine].family, engine)
+    found: dict[str, list] = {}
+    for page in reader.pages:
+        if kinds.get(page.page) == "scan":
+            continue
+        ocr_pages = [results[e].page(page.page) for e in families.values()]
+        ocr_words = [[w for w in p.words if w.box] for p in ocr_pages if p is not None and not p.note]
+        for word in page.words:
+            # A word with a letter or sign OCR can't read (φ, λ, ∫) says nothing against its font: a broken map
+            # shows ordinary characters ("1" for "(", "d" for "δ"), a sound symbol font the real ones OCR misreads.
+            if not word.box or not word.fonts or not FONT_CHECKABLE.match(normalize_text(word.text)):
+                continue
+            seen: dict[str, int] = {}
+            for words in ocr_words:
+                inside_it = [normalize_text(w.text) for w in words if inside(w.center, word.box, 1.0)]
+                if inside_it:
+                    key = align._key(inside_it)
+                    seen[key] = seen.get(key, 0) + 1
+            # A clear majority of the OCR families: FONT_OCR or more read it alike, no other reading has two behind it.
+            ocr_key = max(seen, key=seen.get) if seen else ""
+            if not seen or seen[ocr_key] < FONT_OCR or any(n > 1 for k, n in seen.items() if k != ocr_key):
+                continue
+            wrong = ocr_key != align._key([normalize_text(word.text)])
+            for font in word.fonts:
+                entry = found.setdefault(font, [0, 0, []])
+                entry[0] += 1
+                if wrong:
+                    entry[1] += 1
+                    if len(entry[2]) < 5:
+                        entry[2].append(f"{word.text} / {ocr_key}")
+    return {font: (n, wrong, examples) for font, (n, wrong, examples) in found.items()}
+
+
+def distrusted_fonts(checks: dict[str, tuple[int, int, list[str]]]) -> list[str]:
+    """The fonts whose text the picture contradicts too often (see FONT_WRONG and FONT_SHARE).
+
+    >>> distrusted_fonts({"Times": (4000, 6, []), "MathPi": (40, 22, []), "Small": (4, 2, [])})
+    ['MathPi']
+    """
+    return sorted(font for font, (n, wrong, _examples) in checks.items()
+                  if wrong >= FONT_WRONG and wrong >= FONT_SHARE * n)
+
+
+def mark_distrusted(results: dict[str, EngineResult], infos: list[PageInfo], fonts: list[str]) -> int:
+    """Mark the words set in a distrusted font, in every text reader that says where its words are: the font reader's
+    own by their fonts, the others' by lying in one of those words' places. Returns how many of the font reader's
+    words were marked."""
+    reader = results.get(FONT_READER)
+    if reader is None or not fonts:
+        return 0
+    kinds = {i.page: i.kind for i in infos}
+    wanted, marked = set(fonts), 0
+    for page in reader.pages:
+        if kinds.get(page.page) == "scan":
+            continue
+        places = [w.box for w in page.words if w.box and wanted & set(w.fonts)]
+        if not places:
+            continue
+        marked += len(places)
+        for engine, result in results.items():
+            if engine not in ENGINES or ENGINES[engine].kind != "text":
+                continue
+            other = result.page(page.page)
+            for word in other.words if other else []:
+                if word.box and any(inside(word.center, box, 0.5) for box in places):
+                    word.text = align.DISTRUSTED + word.text.lstrip(align.DISTRUSTED)
+    return marked
+
+
 def compose(results: dict[str, EngineResult], infos: list[PageInfo], title: str, source: str,
             fallback: str = "") -> Document:
     """The whole document: every page composed, and the heading sizes (largest first) for their levels.
@@ -1356,13 +1454,19 @@ def compose(results: dict[str, EngineResult], infos: list[PageInfo], title: str,
     bodies = (body_size(usable), body_size(usable, ocr=True))
     align.VOCABULARY.clear()
     align.VOCABULARY.update(vocabulary(usable))
+    checks = font_checks(usable, infos)
+    distrusted = distrusted_fonts(checks)
+    mark_distrusted(usable, infos, distrusted)
+    known = wordlist.words()
+    align.WORDS = known
     try:
         heads = running_heads(usable, infos)
         pages = [compose_page(info, usable, flags, bodies[1] if info.kind == "scan" else bodies[0],
                               heads.get(info.page)) for info in infos]
     finally:
         align.VOCABULARY.clear()
-    rehyphenate(pages)
+        align.WORDS = frozenset()
+    rehyphenate(pages, known)
     mark_misreads(pages, flags)
     first_height = infos[0].height if infos else 0.0
     headings = [e for p in pages[:1] for e in p.elements if e.kind == "heading" and _plain(e.tokens)
@@ -1374,7 +1478,8 @@ def compose(results: dict[str, EngineResult], infos: list[PageInfo], title: str,
             if element.kind == "heading" and _plain(element.tokens) == title.strip().lower():
                 element.kind = "title"
     return Document(title or fallback, source, pages, flags, results,
-                    heading_levels([e.size for p in pages for e in p.elements if e.kind == "heading"]))
+                    heading_levels([e.size for p in pages for e in p.elements if e.kind == "heading"]),
+                    [(font, *checks[font]) for font in distrusted])
 
 
 def heading_levels(sizes: list[float]) -> list[float]:

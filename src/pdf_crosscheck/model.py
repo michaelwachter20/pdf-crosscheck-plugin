@@ -26,6 +26,7 @@ class Word:
     bold: bool = False
     line: int | None = None
     block: int | None = None
+    fonts: tuple[str, ...] = ()   # the fonts its letters are set in (pdfplumber), for checking a font's text map
 
     @property
     def center(self) -> tuple[float, float] | None:
@@ -79,7 +80,8 @@ class EngineResult:
     def from_dict(cls, data: dict) -> "EngineResult":
         pages = []
         for p in data.get("pages", []):
-            words = [Word(**{**w, "box": tuple(w["box"]) if w.get("box") else None}) for w in p.get("words", [])]
+            words = [Word(**{**w, "box": tuple(w["box"]) if w.get("box") else None,
+                             "fonts": tuple(w.get("fonts") or ())}) for w in p.get("words", [])]
             tables = [TableGrid(tuple(t["box"]), [[tuple(c) if c else None for c in row] for row in t["rows"]],
                                 t.get("texts", [])) for t in p.get("tables", [])]
             pictures = [{"box": tuple(d["box"]), "text": d.get("text", "")} for d in p.get("pictures", [])]

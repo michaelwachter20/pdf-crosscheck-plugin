@@ -96,6 +96,12 @@ def to_review(document: Document) -> str:
     for name, result in document.engines.items():
         outcome = result.problem or f"{sum(len(p.words) for p in result.pages)} words"
         lines.append(f"| {name} | {result.version} | {result.seconds} | {outcome} |")
+    if document.fonts:
+        lines += ["", "## Fonts the page's picture contradicted", "",
+                  "Their text map doesn't match what they show (a math font storing \"(\" as \"1\"): where the OCR "
+                  "engines read their words, the OCR readings decided.", "",
+                  "| Font | Words checked | Contradicted | For example (text / OCR) |", "|---|---|---|---|"]
+        lines += [f"| {font} | {n} | {wrong} | {'; '.join(examples)} |" for font, n, wrong, examples in document.fonts]
     lines += ["", "## Pages", "",
               "| Page | Kind | Voted on by | Words | All agreed | One reader only | Disagreements |", "|---|---|---|---|---|---|---|"]
     for page in document.pages:
