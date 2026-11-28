@@ -109,6 +109,12 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
     contrib build, which img2table needs (`cv2.ximgproc`), and Install PDF engines puts it in last; an engines
     Python without `cv2.ximgproc` counts as not installed. On 38 scanned pages of a book img2table 2 finds the same
     tables in the same places, no longer takes a sewer profile for one, and misses a ruled form that 1.4 found.
+  - transformers 5 (from 4.57; Florence-2, Docling's models), with docling-ibm-models 4.0.5 (4.0.4 held
+    huggingface_hub below the 2 that transformers 5 needs): Docling, EasyOCR and Florence-2 read the same words,
+    tables and descriptions on eight pages of three PDFs.
+- **Docling reads only the pages it's given.** It was handed the range from the first page to the last, so pages
+  57, 87 and 111 of a scanned book had it OCR every page between (55) in the time allowed for 3, and it was stopped.
+  It now reads each run of consecutive pages on its own: those 3 pages took 87 seconds.
 - **LiteParse reads past the 1000th page.** It stops there unless told how many pages, and wasn't told: on a
   5,425-page law dictionary it gave 340,625 words where the other text readers gave 1.75 million, every page past the
   1000th empty. It's now given `--max-pages`.
