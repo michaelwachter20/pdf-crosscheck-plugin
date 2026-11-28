@@ -116,6 +116,11 @@ handbook with tables and equations): `bench` scores a folder of PDFs with their 
   Tabula's Java stops ("lines must be orthogonal"), and that one page of a 23-page handbook left Tabula out of the
   whole reading. The page is now noted as one Tabula can't read and the others are read; a note like that, which
   reading again won't change, doesn't stop the reading being kept (a timeout still does).
+- **Docling OCRs scans only.** Its OCR was turned on for every page of a reading once any page had a picture, and on
+  a page with a text layer its OCR's words replaced the text layer's: three pages of a born-digital handbook came out
+  with 30 errors that voted as a text reader's ("However;" and "consideration:" for full stops, "ofhouseholds",
+  "+500" for "±500"). With OCR on for scans only, the same pages have none of them, and Docling reads them in 37
+  seconds, not 86. The words inside a picture on a text page are the OCR engines' to read.
 - **Docling reads only the pages it's given.** It was handed the range from the first page to the last, so pages
   57, 87 and 111 of a scanned book had it OCR every page between (55) in the time allowed for 3, and it was stopped.
   It now reads each run of consecutive pages on its own: those 3 pages took 87 seconds.

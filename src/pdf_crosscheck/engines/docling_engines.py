@@ -147,17 +147,19 @@ def available_docling() -> tuple[bool, str]:
     return True, _version()
 
 
-def runs(pages: list[int]) -> list[tuple[int, int]]:
-    """The pages as runs of consecutive pages, each (first, last): Docling reads a page range, and given the range
-    from the first page asked for to the last it read every page between (pages 57, 87 and 111 of a scanned book:
-    55 pages OCR'd, and stopped for taking too long).
+def runs(pages: list[int], scans: frozenset[int] = frozenset()) -> list[tuple[int, int]]:
+    """The pages as runs of consecutive pages, each (first, last), a run never mixing scans with other pages: Docling
+    reads a page range (given the range from the first page asked for to the last it read every page between: pages
+    57, 87 and 111 of a scanned book, 55 pages OCR'd and stopped for taking too long), and only scans are OCR'd.
 
     >>> runs([57, 87, 111]), runs([3, 4, 5, 9, 10]), runs([7])
     ([(57, 57), (87, 87), (111, 111)], [(3, 5), (9, 10)], [(7, 7)])
+    >>> runs([1, 2, 3, 4, 5], scans=frozenset({3, 4}))
+    [(1, 2), (3, 4), (5, 5)]
     """
     found: list[list[int]] = []
     for n in sorted(set(pages)):
-        if found and n == found[-1][1] + 1:
+        if found and n == found[-1][1] + 1 and (n in scans) == (found[-1][1] in scans):
             found[-1][1] = n
         else:
             found.append([n, n])
@@ -165,24 +167,36 @@ def runs(pages: list[int]) -> list[tuple[int, int]]:
 
 
 def read_docling(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
+    """Docling's text, tables and picture kinds. Its OCR is on for scans only: turned on for a page with a text layer
+    (it was, for every page of a reading with any picture in it), its OCR's words replaced the text layer's, and a
+    born-digital book's page came out with dozens of errors ("However;", "consideration:", "ofhouseholds", "+500" for
+    "±500") that voted as a text reader's. The words inside a picture on such a page are the OCR engines' to read."""
     from docling.datamodel.accelerator_options import AcceleratorOptions
     from docling.datamodel.base_models import InputFormat
     from docling.datamodel.pipeline_options import PdfPipelineOptions
     from docling.document_converter import DocumentConverter, PdfFormatOption
 
     sizes = {i.page: (i.width, i.height) for i in infos}
-    options = PdfPipelineOptions(artifacts_path=str(_models(**STANDARD)))
-    options.do_ocr = any(i.kind != "text" for i in infos if i.page in pages)   # only where there are pictures
-    options.do_table_structure = True
-    options.do_picture_classification = True
-    options.accelerator_options = AcceleratorOptions(num_threads=_threads(), device="cpu")
-    converter = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
+    kinds = {i.page: i.kind for i in infos}
+    scans = frozenset(n for n in pages if kinds.get(n) == "scan")
+    converters = {}
+
+    def converter(ocr: bool):
+        if ocr not in converters:
+            options = PdfPipelineOptions(artifacts_path=str(_models(**STANDARD)))
+            options.do_ocr = ocr
+            options.do_table_structure = True
+            options.do_picture_classification = True
+            options.accelerator_options = AcceleratorOptions(num_threads=_threads(), device="cpu")
+            converters[ocr] = DocumentConverter(
+                format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
+        return converters[ocr]
+
     readings = []
-    for first, last in runs(pages):
-        result = converter.convert(str(pdf), page_range=(first, last))
+    for first, last in runs(pages, scans):
+        result = converter(first in scans).convert(str(pdf), page_range=(first, last))
         readings += _readings(result.document, [n for n in pages if first <= n <= last], sizes)
     # On a scan Docling's words are its OCR's (EasyOCR's family): it keeps its tables there, and no words.
-    kinds = {i.page: i.kind for i in infos}
     for reading in readings:
         if kinds.get(reading.page) == "scan":
             reading.words = []
