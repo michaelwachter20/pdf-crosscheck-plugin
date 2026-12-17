@@ -152,6 +152,7 @@ TEXT = {"text": 1.0, "mixed": 1.0}
 TEXT_LOOSE = {"text": 0.9, "mixed": 0.9}       # a second reader of a family, or one whose output is reworked
 OCR = {"text": 0.3, "mixed": 0.3, "scan": 1.0, "picture": 1.0}
 OCR_LOOSE = {"text": 0.3, "mixed": 0.3, "scan": 0.9, "picture": 0.9}
+VL_WEIGHT = {"text": 0.3, "mixed": 0.3, "scan": 3.0, "picture": 3.0}   # the AI model's, measured (paddleocr-vl, below)
 PY = "Python package (pypi.org)"
 
 ENGINES: dict[str, Engine] = {e.name: e for e in (
@@ -209,8 +210,15 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
     # 2026-12-17); 8.4 minutes a page on the 24-core PC's processor. Like the AI models before it, it reads only when
     # asked for (`read --ai`, or ticked). EasyOCR, Docling, granite-docling and Florence-2 were removed: on the same
     # bench they read less than it and, voting with it, outvoted it.
+    #
+    # Its vote on a scan weighs 3 (VL_WEIGHT): more than any two other OCR families agreeing, less than four. As one
+    # vote among six OCR families (0.9) it was outvoted where it was right, and the cross-check read 86.3% of the
+    # made-up bench's right words against its own 93%; at 2.5 87.8%, at 3 89.3%, at 5 (more than all the others
+    # together) 88.7%, the important words left wrong and unmarked no more than at 0.9 for any of them. Four families
+    # agreeing still win, so a page it made up text on isn't taken from it alone. On a text page it counts as
+    # lightly as every OCR engine.
     Engine("paddleocr-vl", "PaddleOCR-VL 1.8 (0.9B document model)", "paddleocr-vl", "ocr",
-           "pdf_crosscheck.engines.vl_engines", OCR_LOOSE, min_free_gb=4.5, seconds_per_page=1000, heavy=True,
+           "pdf_crosscheck.engines.vl_engines", VL_WEIGHT, min_free_gb=4.5, seconds_per_page=1000, heavy=True,
            python=TORCH, source="transformers + weights PaddlePaddle/PaddleOCR-VL-1.8 (PyTorch)",
            license="Apache-2.0", gpu_gb=2.6, gpu_seconds_per_page=50),
     # --- tables ---------------------------------------------------------------------------------------------------

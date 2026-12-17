@@ -99,6 +99,11 @@ It takes the video card (about a minute a page) or every core for minutes a page
 **Also read with the AI model** is ticked (`read --ai`) or it's ticked by hand (marked `*` in Project Analyzer's
 *Engines to use*); **Check this computer** never ticks it.
 
+When it reads, its vote on a scanned page weighs 3: more than any two other OCR engines agreeing, less than four (on
+a text page it counts lightly, as every OCR engine). On the made-up bench the cross-check then read 89.3% of the
+right words, against 84.5% without it and 86.3% when it counted as one OCR engine. On a scanned page with a table it
+doesn't vote: its words have no positions on the page, so its table words can't be told from the rest.
+
 EasyOCR, Docling, granite-docling and Florence-2 were removed: on the same bench each read less than PaddleOCR-VL,
 and voting beside it they outvoted it.
 

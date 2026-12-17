@@ -109,6 +109,20 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual((vl.kind, vl.family, vl.heavy, vl.python), ("ocr", "paddleocr-vl", True, ".venv-torch"))
         self.assertNotIn("paddleocr-vl", engines.DEFAULT)
         self.assertEqual(engines.AI_MODELS, ("paddleocr-vl",))
+
+    def test_paddleocr_vl_weighs_more_on_a_scan(self):
+        """Its vote on a scan outweighs any two other OCR families agreeing, not four (measured on the made-up bench:
+        3 read the most right words); on a text page it counts as lightly as any OCR engine."""
+        vl = engines.ENGINES["paddleocr-vl"]
+        others = {}
+        for engine in engines.ENGINES.values():
+            if engine.kind == "ocr" and engine.family != vl.family and "scan" in engine.weight:
+                others[engine.family] = max(others.get(engine.family, 0), engine.weight["scan"])
+        strongest = sorted(others.values(), reverse=True)
+        self.assertEqual(vl.weight["scan"], 3.0)
+        self.assertGreater(vl.weight["scan"], sum(strongest[:2]), "more than any two families agreeing")
+        self.assertLess(vl.weight["scan"], sum(strongest[-4:]), "less than any four")
+        self.assertEqual(vl.weight["text"], engines.OCR["text"], "a text page's text layer still carries the vote")
         self.assertEqual(vl_engines.VL_MODELS.parent, engines.HOME / "models")
         self.assertIn(("vl_engines", ".venv-torch", "PaddleOCR-VL"), install.MODEL_MODULES)
 

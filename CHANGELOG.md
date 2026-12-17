@@ -2,6 +2,12 @@
 
 ## v0.2.0 (unreleased)
 
+- **PaddleOCR-VL's vote on a scan weighs 3.** As one OCR vote among six it was outvoted where it was right: on the
+  made-up bench the cross-check read 86.3% of the right words, against its own 93%. Re-scored from the same readings:
+  84.5% without it, 87.8% at 2.5, 89.3% at 3, 88.7% at 5, with no more important words left wrong and unmarked.
+  At 3 it outweighs any two other OCR engines agreeing, not four, so a page it made text up on isn't taken from it
+  alone. On a text page it counts lightly, as every OCR engine.
+
 - **The bench scores a PDF scanned sideways.** Its pages are read from a copy turned upright, and the readings are
   kept under that copy's key; the bench looked under the PDF's own, found no engine's reading, and gave its best
   engine 0%. It looks under the turned copy's key now (`cli.kept_digest`).
