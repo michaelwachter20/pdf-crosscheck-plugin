@@ -12,8 +12,10 @@ which has a Windows installer of its own (it asks Windows for permission). PdfCr
 Project Analyzer's "What's installed" page sets up.
 
 Downloads come only from the projects' own places: pypi.org and download.pytorch.org (Python packages), the Eclipse
-Temurin builds (Java, checked against its published SHA-256), Poppler for Windows' GitHub releases, npm. A zip is
-unpacked only when none of its files would land outside its folder.
+Temurin builds (Java, checked against its published SHA-256), Poppler for Windows' GitHub releases, npm, and the
+models' own places (Hugging Face; RapidOCR's medium models from modelscope.cn, checked against the SHA-256 RapidOCR
+lists). Certificates are checked against Windows' own list, never turned off (download.py). A zip is unpacked only
+when none of its files would land outside its folder.
 """
 
 from __future__ import annotations
@@ -25,11 +27,11 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
-import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import download
 from . import programs
 from . import places
 from .engines import ROOT, model_env
@@ -41,7 +43,6 @@ JAVA_API = ("https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x
             "&vendor=eclipse")
 POPPLER_API = "https://api.github.com/repos/oschwartz10612/poppler-windows/releases/latest"
 TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
-USER_AGENT = "pdf-crosscheck-plugin"
 
 
 @dataclass(frozen=True)
@@ -64,8 +65,9 @@ PARTS = (
     Part("tesseract", "Tesseract OCR", "Tesseract (and OCRmyPDF, img2table use it)", 80,
          "UB Mannheim's Windows installer, through winget"),
     # Last: it needs the two Pythons above. Without it the engines that need a model are left out of a reading.
-    Part("models", "AI models", "EasyOCR, docTR, Docling, Florence-2, granite-docling", 2200,
-         "Hugging Face and EasyOCR's and docTR's own releases, into models\\ (needs the light and PyTorch engines)"),
+    Part("models", "AI models", "EasyOCR, docTR, Docling, Florence-2, granite-docling, PaddleOCR medium", 2350,
+         "Hugging Face, EasyOCR's and docTR's own releases and RapidOCR's (modelscope.cn), into models\\ (needs the "
+         "light and PyTorch engines)"),
 )
 
 # The engine modules that download their own models (fetch_models) and say whether they're here (models_here), and
@@ -202,9 +204,8 @@ def _make_python(folder: str, say) -> Path:
 
 
 def _get(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=120) as answer:
-        return answer.read()
+    """A download, its certificate checked against Windows' own list (download.py)."""
+    return download.get(url)
 
 
 def _unzip(data: bytes, target: Path) -> None:
@@ -266,8 +267,10 @@ def install(part: Part, say=print) -> None:
         winget = shutil.which("winget")
         if not winget:
             raise RuntimeError("winget isn't here: get Tesseract from github.com/UB-Mannheim/tesseract/wiki")
-        _run([winget, "install", "--id", "UB-Mannheim.TesseractOCR", "-e", "--accept-source-agreements",
-              "--accept-package-agreements"], say)
+        # Only winget's own source: without it winget also searches the Microsoft Store's, and where the network
+        # inspects HTTPS that search fails on the Store's pinned certificate and stops the whole install.
+        _run([winget, "install", "--id", "UB-Mannheim.TesseractOCR", "-e", "--source", "winget",
+              "--accept-source-agreements", "--accept-package-agreements"], say)
     elif part.key == "models":
         # Each engine module downloads its own, in the Python it runs in (as runner.py starts it), so the files are
         # the ones a reading looks for. Quietly: no progress bars or library warnings in the log, Hugging Face's own

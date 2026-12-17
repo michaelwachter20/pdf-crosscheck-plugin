@@ -8,7 +8,9 @@
 - **Windows OCR**: the OCR built into Windows 10 and 11 (Windows.Media.Ocr, through WinRT): Microsoft's own engine.
 - **docTR** (OnnxTR, its ONNX build): a detection model and a recognition model, every word with its box and
   confidence.
-- **RapidOCR**: PaddleOCR's models run with ONNX Runtime (lines, split into words).
+- **RapidOCR**: PaddleOCR's models run with ONNX Runtime (lines, split into words). `rapidocr` uses the PP-OCRv6
+  small models that come with it; `rapidocr-medium` (off unless named) the medium ones, which read a little more of
+  a scan right at about twice the time and memory. Same family: their vote counts once.
 
 The OCR engines that read pictures read the page renders shared by every OCR engine (render.py): on a scan those are
 straightened first, so every engine sees the same page.
@@ -29,19 +31,35 @@ from . import render
 # docTR's models go into the engines folder's `models\onnxtr` (not Git), like Docling's: by default OnnxTR puts
 # them in ~\.cache\onnxtr in the user's profile, which removing the engines wouldn't clean up.
 ONNXTR_MODELS = ENGINE_MODELS / "onnxtr"
+# PaddleOCR's PP-OCRv6 medium models (rapidocr-medium), about 140 MB: RapidOCR's wheel has only the small ones, and
+# its own downloader checks certificates against certifi's list, which fails for modelscope.cn on some computers
+# (download.py), so the installer fetches them itself, into the models folder like the others.
+RAPIDOCR_MODELS = ENGINE_MODELS / "rapidocr"
 
 
 def models_here() -> bool:
-    """docTR's two models (finding words, reading them) are in the engines' models folder."""
-    return len(list((ONNXTR_MODELS / "models").glob("*.onnx"))) >= 2
+    """docTR's two models (finding words, reading them) and PaddleOCR's medium models are in the engines' models
+    folder."""
+    return len(list((ONNXTR_MODELS / "models").glob("*.onnx"))) >= 2 and medium_models_here()
 
 
-def fetch_models() -> None:
-    """Download docTR's models into ONNXTR_MODELS (building its reader fetches them). Run by the installer, in .venv."""
+def fetch_models(say=print) -> None:
+    """Download docTR's models into ONNXTR_MODELS (building its reader fetches them) and PaddleOCR's medium models
+    into RAPIDOCR_MODELS, each checked against the SHA-256 RapidOCR publishes. Run by the installer, in
+    .venv-engines."""
+    from .. import download
+
     os.environ["ONNXTR_CACHE_DIR"] = str(ONNXTR_MODELS)
     from onnxtr.models import ocr_predictor
 
     ocr_predictor()
+    paths = medium_paths()
+    for task, (url, sha256) in medium_sources().items():
+        if Path(url).name != paths[task].name:
+            raise RuntimeError(f"RapidOCR now names its medium model {Path(url).name}: the plug-in needs updating")
+        if not paths[task].is_file():
+            say(f"    PaddleOCR medium model: {paths[task].name}")
+        download.fetch(url, paths[task], sha256, say=say)
 
 
 def _threads() -> int:
@@ -221,11 +239,70 @@ def available_rapidocr() -> tuple[bool, str]:
     return True, importlib.metadata.version("rapidocr")
 
 
-def read_rapidocr(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
-    """RapidOCR's text lines (four-corner boxes on the page picture), each split into words."""
+def medium_sources() -> dict[str, tuple[str, str]]:
+    """Where RapidOCR itself says its PP-OCRv6 medium models are, with their SHA-256, from its own list of models
+    (`default_models.yaml`, the ONNX Runtime ones): {"det": (url, sha256), "rec": (url, sha256)}. Read from the
+    installed RapidOCR, so a newer RapidOCR's models come with it."""
+    import rapidocr
+    import yaml
+
+    listing = yaml.safe_load((Path(rapidocr.__file__).parent / "default_models.yaml").read_text(encoding="utf-8"))
+    v6 = listing["onnxruntime"]["PP-OCRv6"]
+    found = {}
+    for task in ("det", "rec"):
+        entry = v6[task][f"multi_PP-OCRv6_{task}_medium"]
+        found[task] = (entry["model_dir"], entry["SHA256"])
+    return found
+
+
+def medium_paths() -> dict[str, Path]:
+    """The medium models' files in the engines' models folder: {"det": ..., "rec": ...}. Named as RapidOCR names
+    them, without asking RapidOCR, so the installer's check works in the plug-in's own Python too, which hasn't it.
+
+    >>> sorted(p.name for p in medium_paths().values())
+    ['PP-OCRv6_det_medium.onnx', 'PP-OCRv6_rec_medium.onnx']
+    """
+    return {task: RAPIDOCR_MODELS / f"PP-OCRv6_{task}_medium.onnx" for task in ("det", "rec")}
+
+
+def available_rapidocr_medium() -> tuple[bool, str]:
+    """Ready when RapidOCR is and the PP-OCRv6 medium models are in the engines' models folder (`install` fetches
+    them; a reading never downloads)."""
+    import importlib.metadata
+
+    missing = [path.name for path in medium_paths().values() if not path.is_file()]
+    if missing:
+        return False, "PaddleOCR's medium models aren't downloaded (Install PDF engines): " + ", ".join(missing)
+    return True, importlib.metadata.version("rapidocr") + " PP-OCRv6 medium"
+
+
+def medium_models_here() -> bool:
+    """Both medium models are in the models folder (for the installer, in any of the plug-in's Pythons)."""
+    return all(path.is_file() for path in medium_paths().values())
+
+
+def read_rapidocr_medium(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
+    """read_rapidocr with PaddleOCR's PP-OCRv6 medium models (the most accurate tier, larger and slower)."""
+    return read_rapidocr(pdf, pages, work, infos, tier="medium")
+
+
+def read_rapidocr(pdf: Path, pages: list[int], work: Path, infos, tier: str = "") -> list[PageReading]:
+    """RapidOCR's text lines (four-corner boxes on the page picture), each split into words. `tier` "medium" uses
+    PP-OCRv6's medium models; empty, RapidOCR's default (PP-OCRv6 small)."""
     from rapidocr import RapidOCR
 
-    engine = RapidOCR()
+    if tier == "medium":
+        from rapidocr import ModelType, OCRVersion
+
+        # The files by path, so RapidOCR never looks for (or downloads) them itself; the recognizer's characters are
+        # inside its ONNX file.
+        paths = medium_paths()
+        engine = RapidOCR(params={"Det.ocr_version": OCRVersion.PPOCRV6, "Det.model_type": ModelType.MEDIUM,
+                                  "Det.model_path": str(paths["det"]),
+                                  "Rec.ocr_version": OCRVersion.PPOCRV6, "Rec.model_type": ModelType.MEDIUM,
+                                  "Rec.model_path": str(paths["rec"])})
+    else:
+        engine = RapidOCR()
     sizes = _sizes(infos)
     found = []
     for number in pages:

@@ -188,6 +188,10 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
            min_free_gb=1.6, seconds_per_page=6, source=PY + "; models from Hugging Face", license="Apache-2.0"),
     Engine("rapidocr", "PaddleOCR models (RapidOCR)", "paddle", "ocr", "pdf_crosscheck.engines.more_ocr", OCR,
            min_free_gb=0.8, seconds_per_page=4, source=PY + "; PaddleOCR's models", license="Apache-2.0"),
+    # PP-OCRv6's medium tier: the same family (its vote counts once with the small one), off unless named.
+    Engine("rapidocr-medium", "PaddleOCR medium models (RapidOCR)", "paddle", "ocr", "pdf_crosscheck.engines.more_ocr",
+           OCR, min_free_gb=1.2, seconds_per_page=8, source=PY + "; PaddleOCR's PP-OCRv6 medium models",
+           license="Apache-2.0", on_by_default=False),
     Engine("easyocr", "EasyOCR", "easyocr", "ocr", "pdf_crosscheck.engines.torch_engines", OCR_LOOSE,
            min_free_gb=1.5, seconds_per_page=15, heavy=True, python=TORCH,
            source=PY + " (PyTorch, CPU)", license="Apache-2.0"),

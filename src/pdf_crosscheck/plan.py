@@ -32,7 +32,7 @@ from .pdfinfo import PageInfo
 
 MARGIN_GB = 0.75
 REFERENCE_CORES = 12        # the reference laptop's logical cores, for scaling threaded engines' speed
-THREADED = {"onnxtr", "rapidocr", "easyocr", "florence", "img2table", "ocrmypdf"}
+THREADED = {"onnxtr", "rapidocr", "rapidocr-medium", "easyocr", "florence", "img2table", "ocrmypdf"}
 SLOW_SECONDS = 60           # slower than this a page here, an engine isn't ticked by "Check this computer"
 
 

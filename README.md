@@ -62,7 +62,7 @@ same reading simply runs more at once, and engines that need more memory come in
 
 ## Engines
 
-23 engines in 18 families (a family votes once):
+24 engines in 18 families (a family votes once):
 
 | Engine | Family | Kind |
 |---|---|---|
@@ -78,7 +78,7 @@ same reading simply runs more at once, and engines that need more memory come in
 | PdfCraft OCR | pdfcraft-ocr | OCR |
 | Windows OCR | windows | OCR, built into Windows |
 | docTR (OnnxTR) | doctr | OCR |
-| RapidOCR | paddle | OCR, PaddleOCR's models |
+| RapidOCR, RapidOCR medium | paddle | OCR, PaddleOCR's PP-OCRv6 models (medium: larger, off unless ticked) |
 | EasyOCR | easyocr | OCR (PyTorch) |
 | Camelot, Tabula | | ruled tables on text pages |
 | img2table | | tables in scans |
@@ -91,11 +91,20 @@ same reading simply runs more at once, and engines that need more memory come in
 **Also read with the AI models** is ticked (`read --ai`) or they're ticked by hand; **Check this computer** never
 ticks them. granite-docling, minutes a page, is used only when it's named.
 
+**RapidOCR medium** (PaddleOCR's PP-OCRv6 medium models, about 140 MB) is also used only when it's ticked or named.
+On its own it reads a scan a little better than the small models RapidOCR comes with (1 to 3 points more of the
+right words on 8 of 9 made-up scans, about half as many wrong words), but worse on a faded photocopy, and in the
+full cross-check it moved the average only from 86.7% to 86.9%, at about twice the time (6.7 s a page against 3.0)
+and memory (1.3 GB at the peak against 0.7). It's the same family as RapidOCR, so ticking both still gives one vote.
+Worth it on a scan you need read as well as possible.
+
 Docling's models go into the plug-in's `models\docling` folder (about 0.8 GB, plus 0.5 GB for granite-docling), as
 plain files: the Hugging Face cache would need Windows symbolic links, which an ordinary account can't make.
 EasyOCR's, docTR's and Florence-2's models go into `models\easyocr`, `models\onnxtr` and `models\florence` the same
 way, not the user's profile, so removing the plug-in's folder removes them too. **Install PDF engines** downloads
-them all (the *AI models* part, about 2.2 GB). A reading never downloads one: until its model is here, an engine
+them all (the *AI models* part, about 2.4 GB, PaddleOCR's medium models into `models\rapidocr` too).
+Downloads check each site's certificate against Windows' own list (`download.py`); where Python can't check one
+that Windows trusts, Windows' own `curl.exe` downloads it. The check is never turned off. A reading never downloads one: until its model is here, an engine
 shows as missing and is left out, and a reading runs Hugging Face's library offline. Hugging Face's own notes go to
 `models\.huggingface` too, so nothing of the plug-in's is in `~\.cache` or anywhere else in the user's profile.
 

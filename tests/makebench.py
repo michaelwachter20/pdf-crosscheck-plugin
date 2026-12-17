@@ -42,7 +42,24 @@ WIDTH, HEIGHT = 612.0, 792.0     # US Letter, in points
 FONTS = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
 FACES = {"sans": "arial.ttf", "sansb": "arialbd.ttf", "serif": "times.ttf", "serifb": "timesbd.ttf",
          "serifi": "timesi.ttf", "cal": "calibri.ttf", "mono": "cour.ttf"}
-PDFCRAFT = Path(r"C:\Program Files\PdfCraft\pdfcraft-cli.exe")
+
+
+def find_pdfcraft() -> Path | None:
+    """PdfCraft's command-line program, found as the plug-in finds it (programs.py: Program Files, where the ArtCraft
+    apps move between "PdfCraft" and "ArtCraft\\PdfCraft", a folder of the person's own through Windows' App Paths,
+    Project Analyzer's saved folder). It was a fixed path, so once ArtCraft moved it the two PdfCraft copies were
+    quietly left out."""
+    import setup_path  # noqa: F401 - the package in src/
+    from pdf_crosscheck import programs
+
+    found = programs.find("pdfcraft")
+    if not found:
+        return None
+    cli = found if found.name.lower() == "pdfcraft-cli.exe" else found.with_name("pdfcraft-cli.exe")
+    return cli if cli.is_file() else None
+
+
+PDFCRAFT = find_pdfcraft()
 
 
 class Writer:
@@ -305,7 +322,7 @@ def copies(born: Path, folder: Path, truth: str) -> list[Path]:
     keep("sideways", [jpeg(p.rotate(90, expand=True), 60) for p in render(born, 200)], size=(HEIGHT, WIDTH))
     keep("phone-photo", [jpeg(phone(p, rng), 50) for p in render(born, 150, color=True)])
 
-    if PDFCRAFT.is_file():
+    if PDFCRAFT:
         with tempfile.TemporaryDirectory(prefix="makebench-") as work:
             work = Path(work)
             pictures = []
@@ -337,5 +354,8 @@ if __name__ == "__main__":
     target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.home() / "Documents" / "PDF Crosscheck" / "Bench Made"
     if Path(__file__).resolve().parent.parent in [target.resolve(), *target.resolve().parents]:
         sys.exit("Not inside the repository: the bench's readings and right answers stay outside it.")
+    if not PDFCRAFT:
+        print("PdfCraft isn't installed (or its pdfcraft-cli.exe isn't beside it): pdfcraft-made and ocr-layer are "
+              "left out", file=sys.stderr)
     for path in make(target):
         print(path)

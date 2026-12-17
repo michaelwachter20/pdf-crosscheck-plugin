@@ -225,7 +225,8 @@ ABOUT = {
     "docling": "layout, tables, kinds of picture", "tesseract": "OCR (Google's Tesseract)",
     "ocrmypdf": "OCR, straightens pages first (Tesseract)", "pdfcraft-ocr": "OCR (ArtCraft's PdfCraft)",
     "windows-ocr": "OCR built into Windows", "onnxtr": "OCR, neural (docTR)", "rapidocr": "OCR, PaddleOCR's models",
-    "easyocr": "OCR, neural (PyTorch)", "granite-docling": "reads whole pages (a small document model)",
+    "rapidocr-medium": "OCR, PaddleOCR's larger models (slower)", "easyocr": "OCR, neural (PyTorch)",
+    "granite-docling": "reads whole pages (a small document model)",
     "camelot": "ruled tables", "tabula": "tables (Java)", "img2table": "tables in scans",
     "florence": "describes each picture in a sentence",
 }
@@ -235,7 +236,8 @@ KIND_WORDS = {"text": "text", "ocr": "OCR", "table": "tables", "describe": "pict
 SHORT = {"pypdfium2": "PDFium", "pymupdf": "PyMuPDF", "poppler": "Poppler", "pdfcraft": "PdfCraft",
          "pdf2md": "pdf2md", "opendataloader": "OpenDataLoader", "docling": "Docling", "tesseract": "Tesseract",
          "ocrmypdf": "OCRmyPDF", "pdfcraft-ocr": "PdfCraft OCR", "onnxtr": "docTR", "rapidocr": "RapidOCR",
-         "granite-docling": "granite-docling", "camelot": "Camelot", "img2table": "img2table",
+         "rapidocr-medium": "RapidOCR medium", "granite-docling": "granite-docling", "camelot": "Camelot",
+         "img2table": "img2table",
          "florence": "Florence-2", "pdfminer": "pdfminer.six"}
 SECTIONS = (("READ THE TEXT A PDF ALREADY HAS", "text"), ("READ THE PAGE AS A PICTURE (OCR)", "ocr"),
             ("FIND TABLES", "table"), ("PICTURES AND LAYOUT", "describe"))
@@ -279,7 +281,11 @@ def cmd_engines(args) -> int:
     print(f"PDF CROSSCHECK {__version__}")
     print(RULE)
     print(f"  This computer   {here.total_gb} GB of memory ({here.free_gb} GB free now), {here.cores} cores")
-    print(f"  Video card      {here.gpu or 'none found'}")
+    # One card a line: two cards side by side ran past the 100 characters the window's results box shows.
+    cards = (here.gpu or "none found").split("; ")
+    print(f"  Video card{'s' if len(cards) > 1 else ' '}     {cards[0]}")
+    for card in cards[1:]:
+        print(f"                  {card}")
     print(f"  Ready           {ready} of {len(rows)} engines")
     waiting = [SHORT.get(e.name, e.title) for e, s, _v in rows if s in ("too big here", "waits for memory")]
     if waiting:

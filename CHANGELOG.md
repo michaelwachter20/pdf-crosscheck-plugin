@@ -2,6 +2,30 @@
 
 ## v0.2.0 (unreleased)
 
+- **RapidOCR medium, an engine to tick for a hard scan.** PaddleOCR's PP-OCRv6 medium models (about 140 MB),
+  through RapidOCR, in RapidOCR's family (one vote with it), used only when ticked or named. On the made-up scans it
+  read 1 to 3 points more of the right words than the small models on 8 of 9 and got about half as many words wrong,
+  but did worse on the faded photocopy; in the whole cross-check the average went from 86.7% to 86.9%, at 6.7 s a
+  page instead of 3.0 and 1.3 GB at the peak instead of 0.7. Install PDF engines fetches its models with the other
+  AI models, into `models\rapidocr`, each checked against the SHA-256 RapidOCR publishes.
+- **Downloads work where Python can't check a site's certificate but Windows can.** RapidOCR's own downloader checks
+  modelscope.cn against certifi's list, which lacks its authority on some computers (CERTIFICATE_VERIFY_FAILED),
+  though Windows trusts it. The installer's downloads (`download.py`) check certificates against Windows' own list,
+  and when Python still can't, Windows' own `curl.exe` (Windows' TLS) downloads the file. The check is never turned
+  off.
+- **Tesseract installs where the Microsoft Store's source can't be reached.** winget searched the Store's source too,
+  and where the network inspects HTTPS that search failed on the Store's pinned certificate and stopped the install.
+  It asks winget's own source only now, as Project Analyzer does.
+- **Look for updates sees Tesseract 5.5.** It asked UB Mannheim's repository, which stopped at 5.4.0; the Windows
+  installer is now published with Tesseract's own releases (5.5.3), though not with every one. It names the newest
+  release that has a Windows installer.
+- **The made-up bench has its two PdfCraft copies again.** `tests/makebench.py` looked for PdfCraft at a fixed
+  path, so once ArtCraft moved it to `Program Files\ArtCraft\PdfCraft` the copies were quietly left out. It finds
+  PdfCraft as the plug-in does (Program Files in either place, a folder of your own through Windows' App Paths,
+  Project Analyzer's saved folder) and says when it can't.
+- **The engines page fits the window with two video cards.** Both were on one line, past the 100 characters the
+  results box shows; each now has its own.
+
 From a night of scoring six real PDFs against right answers written from their pages (a law dictionary scanned
 with a hidden OCR layer, two technical textbooks with a text layer, a book scanned in two-page spreads, a scanned
 handbook with tables and equations): `bench` scores a folder of PDFs with their right answers.

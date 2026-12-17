@@ -249,7 +249,9 @@ class EngineTicksTest(unittest.TestCase):
         self.assertFalse(heavy & set(engines.DEFAULT), "no AI model in the default list")
         on = {c["value"]: c["on"] for c in self.answer("--names", BIG)["choices"]}
         self.assertTrue(all(not v for k, v in on.items() if k in heavy), "the AI models start unticked")
-        self.assertTrue(all(v for k, v in on.items() if k not in heavy), "every other engine starts ticked")
+        asked_for = {name for name, e in engines.ENGINES.items() if not e.on_by_default}
+        self.assertTrue(all(v for k, v in on.items() if k not in heavy | asked_for), "every other engine starts ticked")
+        self.assertFalse(on["rapidocr-medium"], "PaddleOCR's medium models: only when ticked")
         big = self.answer("--suggest", BIG)
         self.assertFalse(heavy & set(big["tick"]), "Check this computer never ticks one, even with memory to spare")
         self.assertIn("ticked only by hand", big["note"])

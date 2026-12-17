@@ -47,9 +47,11 @@ class InstallTest(unittest.TestCase):
                 mock.patch.object(torch_engines, "EASYOCR_MODELS", Path(empty) / "easyocr"), \
                 mock.patch.object(torch_engines, "FLORENCE_MODELS", Path(empty) / "florence"), \
                 mock.patch.object(docling_engines, "MODELS", Path(empty) / "docling"), \
-                mock.patch.object(more_ocr, "ONNXTR_MODELS", Path(empty) / "onnxtr"):
+                mock.patch.object(more_ocr, "ONNXTR_MODELS", Path(empty) / "onnxtr"), \
+                mock.patch.object(more_ocr, "RAPIDOCR_MODELS", Path(empty) / "rapidocr"):
             for check in (torch_engines.available_easyocr, torch_engines.available_florence,
-                          docling_engines.available_docling, more_ocr.available_onnxtr):
+                          docling_engines.available_docling, more_ocr.available_onnxtr,
+                          more_ocr.available_rapidocr_medium):
                 ok, said = check()
                 self.assertFalse(ok, check.__name__)
                 self.assertIn("Install PDF engines", said, check.__name__)
@@ -167,9 +169,25 @@ class InstallTest(unittest.TestCase):
     def test_models_stay_in_the_engines_folder(self):
         from pdf_crosscheck.engines import HOME, docling_engines, more_ocr, torch_engines
 
-        for folder in (docling_engines.MODELS, more_ocr.ONNXTR_MODELS, torch_engines.EASYOCR_MODELS,
-                       torch_engines.FLORENCE_MODELS):
+        for folder in (docling_engines.MODELS, more_ocr.ONNXTR_MODELS, more_ocr.RAPIDOCR_MODELS,
+                       torch_engines.EASYOCR_MODELS, torch_engines.FLORENCE_MODELS):
             self.assertEqual(folder.parent, HOME / "models", folder)
+
+    def test_paddles_medium_models_are_an_engine_asked_for(self):
+        """rapidocr-medium: PaddleOCR's medium models, in RapidOCR's family (one vote with the small ones), off unless
+        named, its two files named as RapidOCR names them in the models folder (checked without RapidOCR, which the
+        plug-in's own Python hasn't got), and fetched with the AI models."""
+        from pdf_crosscheck import engines
+        from pdf_crosscheck.engines import more_ocr
+
+        medium = engines.ENGINES["rapidocr-medium"]
+        self.assertEqual((medium.family, medium.kind, medium.on_by_default), ("paddle", "ocr", False))
+        self.assertNotIn("rapidocr-medium", engines.DEFAULT + engines.AI_MODELS)
+        self.assertEqual(sorted(p.name for p in more_ocr.medium_paths().values()),
+                         ["PP-OCRv6_det_medium.onnx", "PP-OCRv6_rec_medium.onnx"])
+        self.assertIn("PaddleOCR medium", next(p for p in install.PARTS if p.key == "models").engines)
+        self.assertIn("rapidocr-medium", cli.ABOUT)
+        self.assertIn("rapidocr-medium", cli.SHORT)
 
     def test_hugging_face_kept_in_the_engines_folder_and_quiet(self):
         """Hugging Face's own notes go to the engines' models folder (not ~\\.cache\\huggingface), with no progress

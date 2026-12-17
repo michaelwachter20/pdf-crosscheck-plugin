@@ -2,7 +2,7 @@
 Install PDF engines page): each one's installed version beside the newest its source publishes.
 
 It only asks: the projects' own places say which versions there are (pypi.org for the Python packages, the Poppler
-for Windows and Tesseract (UB Mannheim) releases on GitHub, Eclipse Temurin for Java, npm for the Node engines).
+for Windows releases and Tesseract's own (the newest with a Windows installer) on GitHub, Eclipse Temurin for Java, npm for the Node engines).
 Nothing is downloaded or installed, and nothing is asked unless the box is ticked.
 
 A Python package is compared with the newest release the plug-in allows (requirements/*.txt: "ocrmypdf>=16,<18"),
@@ -25,7 +25,24 @@ from .engines import ROOT
 
 RELEASE = re.compile(r"^(\d+!)?\d+(\.\d+)*$")    # a final release ("4!10.0.28000.2957" too): no "rc1", ".dev0"
 REQUIREMENT = re.compile(r"^([A-Za-z0-9_.-]+)(\[[^\]]*\])?\s*(.*)$")
-TESSERACT_API = "https://api.github.com/repos/UB-Mannheim/tesseract/releases/latest"
+# Tesseract's Windows installer is published with Tesseract's own releases since 5.5 (UB Mannheim, who build it, stopped
+# at 5.4.0 on their own repository), and not with every release: the newest that has one is the one to get.
+TESSERACT_API = "https://api.github.com/repos/tesseract-ocr/tesseract/releases?per_page=20"
+WINDOWS_SETUP = re.compile(r"^tesseract-ocr-w64-setup-v?([\d.]+)\.exe$")
+
+
+def newest_windows_tesseract(releases: list[dict]) -> str:
+    """The version of the newest Windows installer among Tesseract's releases (GitHub's list), named as the installed
+    program says it ("5.5.3.20260724"); "" when none has one.
+
+    >>> newest_windows_tesseract([{"tag_name": "5.5.5", "assets": []},
+    ...     {"tag_name": "5.5.3", "assets": [{"name": "tesseract-ocr-w64-setup-5.5.3.20260724.exe"}]},
+    ...     {"tag_name": "5.6.0-rc1", "prerelease": True, "assets": [{"name": "tesseract-ocr-w64-setup-5.6.0.exe"}]}])
+    '5.5.3.20260724'
+    """
+    found = [m.group(1) for r in releases if not r.get("prerelease") and not r.get("draft")
+             for a in r.get("assets", ()) if (m := WINDOWS_SETUP.match(a.get("name", "")))]
+    return max(found, key=lambda v: [int(p) for p in v.split(".") if p.isdigit()], default="")
 NPM = "https://registry.npmjs.org/{name}/latest"
 PYPI = "https://pypi.org/pypi/{name}/json"
 JAVA_MAJOR = 21          # the Java install.py gets (install.JAVA_API)
@@ -177,7 +194,7 @@ def program_updates() -> list[Update]:
     tesseract = programs.find("tesseract")
     if tesseract:
         ask("Tesseract", _said([str(tesseract), "--version"], r"tesseract v?([\d.]+)"),
-            lambda: json.loads(install._get(TESSERACT_API))["tag_name"].lstrip("v"))
+            lambda: newest_windows_tesseract(json.loads(install._get(TESSERACT_API))))
     base = programs.tools_folder() / "node" / "node_modules"
     for pinned in install.NODE_PACKAGES:
         name = pinned.rsplit("@", 1)[0]
