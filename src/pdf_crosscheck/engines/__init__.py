@@ -85,6 +85,9 @@ class Engine:
     # (measured on an 8 GB RTX A1000; 0 = it never uses a card).
     gpu_gb: float = 0.0
     gpu_seconds_per_page: float = 0.0
+    # A reader that says what it read but not where, whose words on a scan are given the positions a reader that does
+    # say where found for them (compose.borrow_positions), so it votes on a page with a table too.
+    borrow_boxes: bool = False
 
     def function(self, prefix: str):
         return getattr(importlib.import_module(self.module), prefix + self.name.replace("-", "_"))
@@ -220,7 +223,10 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
     Engine("paddleocr-vl", "PaddleOCR-VL 1.8 (0.9B document model)", "paddleocr-vl", "ocr",
            "pdf_crosscheck.engines.vl_engines", VL_WEIGHT, min_free_gb=4.5, seconds_per_page=1000, heavy=True,
            python=TORCH, source="transformers + weights PaddlePaddle/PaddleOCR-VL-1.8 (PyTorch)",
-           license="Apache-2.0", gpu_gb=2.6, gpu_seconds_per_page=50),
+           license="Apache-2.0", gpu_gb=2.6, gpu_seconds_per_page=50,
+           # Its own position mode ("Spotting:") took 185 s for a page with tables on the card against 63 s for
+           # its text: positions are borrowed from the OCR readers instead (compose.borrow_positions).
+           borrow_boxes=True),
     # --- tables ---------------------------------------------------------------------------------------------------
     Engine("camelot", "Camelot (ruled tables)", "camelot", "table", "pdf_crosscheck.engines.tables",
            min_free_gb=0.5, seconds_per_page=1, source=PY, license="MIT"),

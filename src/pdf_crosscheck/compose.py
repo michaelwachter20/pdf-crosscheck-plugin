@@ -305,6 +305,106 @@ def running_heads(results: dict[str, EngineResult], infos: list[PageInfo]) -> di
     return heads
 
 
+def _match_key(text: str) -> str:
+    """A word as positions are matched on: compared as the vote compares it, without case or outer punctuation."""
+    return normalize_text(text).strip(".,;:()[]{}\"'").lower()
+
+
+def _one_line(boxes: list[Box]) -> bool:
+    """Whether these boxes sit on one line (their middles within half a word's height of each other)."""
+    middles = [(b[1] + b[3]) / 2 for b in boxes]
+    height = max(b[3] - b[1] for b in boxes)
+    return max(middles) - min(middles) <= height / 2
+
+
+def lent_boxes(taker: list[Word], giver: list[Word]) -> list[Box | None]:
+    """Positions for `taker`'s words (a reader that doesn't say where they are) from `giver`'s (one that does), the
+    two readings lined up in order: a word both read gets the giver's box; where the giver read a stretch differently,
+    word for word, each word gets the box of the word in its place; a stretch of other lengths on one line is shared
+    out across that line by the words' lengths; a word only the taker read sits just after the word before it (or
+    before the word after it). None when the giver has no box at all to lend.
+
+    >>> giver = [Word(w, (100 + 60 * n, 50, 150 + 60 * n, 60)) for n, w in enumerate("MH-3 12+50 108.42 RCP".split())]
+    >>> boxes = lent_boxes([Word(w) for w in "MH-3 12+50 108.42 18\\" RCP".split()], giver)
+    >>> boxes[:3] == [giver[0].box, giver[1].box, giver[2].box], boxes[4] == giver[3].box, boxes[3][0] > giver[2].box[2]
+    (True, True, True)
+    """
+    boxes: list[Box | None] = [None] * len(taker)
+    if not giver or not taker:
+        return boxes
+    keys = [_match_key(w.text) for w in taker]
+    from difflib import SequenceMatcher
+
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, keys, [_match_key(w.text) for w in giver],
+                                               autojunk=False).get_opcodes():
+        if tag == "equal" or (tag == "replace" and i2 - i1 == j2 - j1):
+            for k in range(i2 - i1):
+                boxes[i1 + k] = giver[j1 + k].box
+        elif tag == "replace":
+            span = [giver[j].box for j in range(j1, j2) if giver[j].box]
+            if span and _one_line(span):
+                x0, y0 = min(b[0] for b in span), min(b[1] for b in span)
+                x1, y1 = max(b[2] for b in span), max(b[3] for b in span)
+                lengths = [max(len(taker[i].text), 1) for i in range(i1, i2)]
+                at = x0
+                for k, length in enumerate(lengths):
+                    width = (x1 - x0) * length / sum(lengths)
+                    boxes[i1 + k] = (round(at, 2), y0, round(at + width, 2), y1)
+                    at += width
+    # The taker's own words: placed after the word before them, about as wide as their letters, wrapping onto the next
+    # line at the right edge of the giver's text, as a paragraph does. A paragraph only the taker read (the bottom of
+    # a phone photo the others missed, 49 words) was laid out in one line off the right of the page, and lost.
+    givers = [w.box for w in giver if w.box]
+    left, right = min(b[0] for b in givers), max(b[2] for b in givers)
+    for i, word in enumerate(taker):
+        if boxes[i] is not None:
+            continue
+        before = boxes[i - 1] if i else None
+        after = next((boxes[k] for k in range(i + 1, len(taker)) if boxes[k]), None)
+        near = before or after
+        if near is None:
+            return [None] * len(taker)
+        height = near[3] - near[1]
+        width = min(max(len(word.text), 1) * height * 0.5, right - left)
+        if before:
+            x0, y0 = before[2] + height * 0.3, before[1]
+            if x0 + width > right:              # the line is full: the next one down, from the left
+                x0, y0 = left, before[3] + height * 0.4
+            boxes[i] = (round(x0, 2), round(y0, 2), round(x0 + width, 2), round(y0 + height, 2))
+        else:
+            x1 = max(after[0] - height * 0.3, left + width)
+            boxes[i] = (round(x1 - width, 2), after[1], round(x1, 2), after[3])
+    return boxes
+
+
+def borrow_positions(readings: dict[str, PageReading], kind: str) -> dict[str, PageReading]:
+    """On a scan, a reader that says what it read but not where (`borrow_boxes`: PaddleOCR-VL) is given positions for
+    its words (lent_boxes) from the OCR reader that says where and reads most like it. compose_page does it on a
+    scanned page with a table only: there a reader without positions sat out, since its table words couldn't be told
+    from the rest of the page. Its words are its own; only where they are is borrowed."""
+    if kind != "scan":
+        return readings
+    givers = [e for e, r in readings.items() if e in ENGINES and ENGINES[e].kind == "ocr" and r.words
+              and all(w.box for w in r.words)]
+    takers = [e for e, r in readings.items() if e in ENGINES and ENGINES[e].borrow_boxes and r.words
+              and not all(w.box for w in r.words)]
+    if not givers or not takers:
+        return readings
+    from dataclasses import replace
+    from difflib import SequenceMatcher
+
+    found = dict(readings)
+    for taker in takers:
+        words = readings[taker].words
+        keys = [_match_key(w.text) for w in words]
+        giver = max(givers, key=lambda g: (SequenceMatcher(None, keys, [_match_key(w.text) for w in readings[g].words],
+                                                           autojunk=False).ratio(), g))
+        boxes = lent_boxes(words, readings[giver].words)
+        if all(boxes):
+            found[taker] = replace(readings[taker], words=[replace(w, box=b) for w, b in zip(words, boxes)])
+    return found
+
+
 def without_heads(readings: dict[str, PageReading], heads: list[Head]) -> dict[str, PageReading]:
     """The page's readings without its running heads: a word in a head's box goes, and a reader that doesn't say where
     its words are loses the head's words at the start (or end) of its reading, when they're there."""
@@ -1127,6 +1227,11 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
         return stats
     tables = page_tables(readings, info, flags)
     grids = [t for t, _f in tables]
+    if scan and grids:
+        # Only here: on a scan without a table a reader without positions votes in its own order, and borrowed
+        # positions there put a word read twice on a page ("new", "the") on the other one's line (on a phone photo,
+        # half a paragraph mixed into the next: 95.7% of the right words fell to 87%).
+        readings = borrow_positions(readings, info.kind)
     kind = "scan" if scan else info.kind
     # The text region: every word not on one of the pictures, and not turned (read after the body, below).
     off_pictures = {e: [w for w in r.words if not any(inside(w.center, b, 2.0) for b in info.pictures)]

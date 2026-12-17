@@ -250,6 +250,54 @@ class TableOnScanTest(unittest.TestCase):
         self.assertEqual(sum(1 for e in page.elements if e.kind == "table"), 1)
 
 
+class BorrowedPositionsTest(unittest.TestCase):
+    """PaddleOCR-VL says what it read but not where. It sat out of a scanned page with a table (its table words
+    couldn't be told from the rest), a third of the made-up bench. Its words are now given the positions the OCR
+    readers found for them, so it votes there too, and its weight wins a number the others misread."""
+
+    def setUp(self):
+        self.info = PageInfo(2, 612, 792, "scan", 0, 0.0)
+        self.rows = ["MH-3 10+00.00 108.42", "MH-4 11+15.50 107.95", "CB-5 12+02.75 107.31"]
+        self.grid = TableGrid((60, 300, 560, 360), [[(60, 300 + 20 * r, 220, 320 + 20 * r), (220, 300 + 20 * r, 380,
+                                                     320 + 20 * r), (380, 300 + 20 * r, 560, 320 + 20 * r)]
+                                                    for r in range(3)])
+        # Three readers misread the second row's elevation the same way; PaddleOCR-VL reads it right.
+        wrong = [row.replace("107.95", "107.96") for row in self.rows]
+        self.readers = {e: _placed("Structure Schedule", 250) + [w for r, row in enumerate(wrong)
+                                                                for w in _placed(row, 305 + 20 * r)]
+                        for e in ("tesseract", "onnxtr", "rapidocr")}
+        self.readers["paddleocr-vl"] = [Word(w, line=1) for w in ("Structure Schedule " + " ".join(self.rows)).split()]
+
+    def test_its_words_get_the_ocr_readers_positions(self):
+        readings = {e: PageReading(2, 612, 792, words) for e, words in self.readers.items()}
+        lent = compose.borrow_positions(readings, "scan")["paddleocr-vl"].words
+        self.assertTrue(all(w.box for w in lent), "every word has a position")
+        self.assertEqual(lent[7].text, "107.95")
+        self.assertEqual(lent[7].box, self.readers["rapidocr"][7].box, "the misread word's place: the same box")
+        self.assertIs(compose.borrow_positions(readings, "text"), readings, "only on a scan")
+
+    def test_a_paragraph_only_it_read_stays_on_the_page(self):
+        """Words no other reader saw (a paragraph at the bottom of a phone photo) wrap onto lines within the others'
+        text, as a paragraph: laid out in one line they ran off the page and were lost."""
+        giver = _placed("Erosion control goes in first", 400)
+        mine = "Erosion control goes in first and stays until the grass has taken over every disturbed slope " * 3
+        lent = compose.lent_boxes([Word(w) for w in mine.split()], giver)
+        left, right = min(w.box[0] for w in giver), max(w.box[2] for w in giver)
+        self.assertTrue(all(left - 0.01 <= b[0] and b[2] <= right + 0.01 for b in lent), "inside the text's width")
+        self.assertGreater(len({b[1] for b in lent}), 3, "on several lines")
+
+    def test_it_votes_on_the_table_and_its_weight_wins(self):
+        results = {e: EngineResult(e, "1", [PageReading(2, 612, 792, words)]) for e, words in self.readers.items()}
+        results["img2table"] = EngineResult("img2table", "1", [PageReading(2, 612, 792, [], [self.grid])])
+        page = compose.compose(results, [self.info], "", "made-up.pdf").pages[0]
+        self.assertTrue(any("paddleocr-vl" in names for region, names in page.voters.items() if region.startswith("table")),
+                        page.voters)
+        table = next(e for e in page.elements if e.kind == "table")
+        cells = " | ".join(" ".join(t.text for t in cell) for row in table.rows for cell in row)
+        self.assertIn("107.95", cells, "its weight (3) outvotes two families agreeing on a misread number")
+        self.assertNotIn("107.96", cells)
+
+
 class RunningHeadTest(unittest.TestCase):
     """A scanned book's running heads: the chapter's name and the printed page number, 20 pages less than the PDF's."""
 

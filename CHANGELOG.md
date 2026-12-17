@@ -2,6 +2,16 @@
 
 ## v0.2.0 (unreleased)
 
+- **PaddleOCR-VL votes on scanned pages with tables.** Its words have no positions, so there it sat out (its table
+  words couldn't be told from the rest of the page): a third of the made-up bench. On such a page its words are now
+  given the positions the OCR reader that reads most like it found for them (`compose.borrow_positions`): the same
+  word's box, or the box of the word in its place where that reader misread it; a word only it read follows the one
+  before it, wrapping at the text's right edge. Its own position mode ("Spotting:") took 185 s for such a page on the
+  card against 63 s, so it isn't used. Only on pages with tables: elsewhere it already votes in its own order, and
+  borrowed boxes put a word read twice on a page on the other one's line (a phone photo's paragraph mixed into the
+  next). On the made-up bench the cross-check now reads 91.2% of the right words (89.3% before), more than
+  PaddleOCR-VL alone on the faded photocopy and the phone photo, with 5 important words wrong and unmarked against 9.
+
 - **PaddleOCR-VL's vote on a scan weighs 3.** As one OCR vote among six it was outvoted where it was right: on the
   made-up bench the cross-check read 86.3% of the right words, against its own 93%. Re-scored from the same readings:
   84.5% without it, 87.8% at 2.5, 89.3% at 3, 88.7% at 5, with no more important words left wrong and unmarked.

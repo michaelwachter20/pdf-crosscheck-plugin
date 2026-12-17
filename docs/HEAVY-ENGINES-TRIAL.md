@@ -232,13 +232,16 @@ rest of this file is the record of how it got there.
 | weight 2.5 on scans | 87.8% | |
 | **weight 3 on scans** | **89.3%** | **chosen**: more than any two families agreeing, less than four |
 | weight 5 on scans | 88.7% | unmarked important words no more than at 0.9 |
+| **weight 3, and positions borrowed on table pages** | **91.2%** | **now**; 5 important words unmarked against 9 |
 | PaddleOCR-VL alone | 91.8 to 94.5% on every scan | |
 
 - On a scanned page with a table, PaddleOCR-VL (like PdfCraft OCR) sits out: its words have no positions, so its
   table words can't be told from the rest of the page (compose.compose_page). Page 2 of every made-up PDF has tables,
   so that's a third of the bench where it adds nothing.
-- Done: its scan weight is 3 (`engines.VL_WEIGHT`). Open: give its words positions (its "Spotting:" task) so it
-  votes on table pages and can give a scan its structure.
+- Done: its scan weight is 3 (`engines.VL_WEIGHT`), and on a scanned page with a table its words borrow the OCR
+  readers' positions (`compose.borrow_positions`), so it votes on tables too. Its own "Spotting:" task gives real
+  positions (8 location tokens a line, 0 to 1000 across and down) but took 185 s for a page against 63 s. Borrowing
+  on every scanned page was worse (a phone photo 95.7% to 87%: repeated words placed on the wrong line).
 
 **2026-12-17, the AI models on the video card** (8 GB NVIDIA RTX A1000, PyTorch 2.16 for CUDA 13.4; made-up bench
 pages; each model's loading counted in; Civil 3D closed, about 6.5 GB of the card free):
