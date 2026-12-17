@@ -4,7 +4,8 @@ classes (no code is downloaded with the model, only its weights and settings).
 A 0.9-billion-parameter document model: it reads the page picture whole and writes its text out, line by line, with
 headings, lists, signs (≥, ±) and formulas, in its own family. Its words carry no boxes (they're compared in its own
 reading order, as Docling's are: align.py). Slow on a processor: 8.4 minutes for one page on the 24-core PC (measured),
-so it's used only when it's named; on an NVIDIA video card (gpu.py) it runs in bfloat16 and much faster.
+so it's used only when it's named; on an NVIDIA video card (gpu.py) it runs in bfloat16, about 49 s a page on an 8 GB
+RTX A1000, using 2.3 GB of the card.
 
 Its model goes into the engines folder's `models\\paddleocr-vl` as plain files (about 1.9 GB), downloaded by the
 installer's "AI models" part (fetch_models); a reading never downloads it.

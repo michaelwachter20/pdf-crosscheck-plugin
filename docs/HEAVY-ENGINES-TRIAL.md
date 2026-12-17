@@ -9,7 +9,7 @@ and what to bring back. Written 2026-11-16, at commit `e2f37ff` plus this file (
 Trying every high-end, high-intensity PDF reader on a computer big enough to run them all: a 96 GB, 24-core PC with
 an 8 GB NVIDIA RTX A1000. (This said "count the card as no card"; that was never tested, and on 2026-12-17
 PaddleOCR-VL took 8.4 minutes a page on the processor, so the AI models now use the card when it has room: README,
-"Sized to the computer". Their speed there is still to be measured: that's the first thing to do.) So far the plug-in
+"Sized to the computer", with their measured speed on the card; see Results below.) So far the plug-in
 had only been run on a 7 GB laptop, where the AI models are squeezed or left out. The questions for the day:
 
 1. **The heavy engines already wired up** (EasyOCR, Docling, granite-docling, Florence-2): do they run well there,
@@ -218,4 +218,20 @@ the PDFs a person picks.
 
 ## Results
 
-(Filled in at the end of the day.)
+**2026-12-17, the AI models on the video card** (8 GB NVIDIA RTX A1000, PyTorch 2.16 for CUDA 13.4; made-up bench
+pages; each model's loading counted in; Civil 3D closed, about 6.5 GB of the card free):
+
+| AI model | a page on the card | card memory at its peak | on the processor |
+|---|---|---|---|
+| PaddleOCR-VL | 49 s (147 s for 3 pages) | 2.3 GB | 501 s a page on all 24 cores |
+| granite-docling | 12 s (37 s for 3 pages) | 1.2 GB | not measured here (about 5 min on the laptop) |
+| Florence-2 | 8 s for one picture | 1.3 GB | not measured here |
+| Docling | 4 s (13 s for 3 pages) | 1.0 GB | not measured here |
+| EasyOCR | 3 s (8 s for 3 pages) | 1.7 GB | 11.8 s for one page |
+
+- PaddleOCR-VL read the one scored page as well as RapidOCR (208 and 214 of its words right, in order), with its
+  headings and signs written as they are; how much its vote helps the cross-check is still to be scored.
+- granite-docling gave only 272 words for 3 pages that hold about 620, with two tables: look at what it leaves out.
+- With Civil 3D open only about 2 GB of the card was free, so the models then read on the processor (by design).
+- Next: bench the AI models on the card (`bench "...\Bench Made" --ai`, and with `--engines` naming
+  granite-docling and paddleocr-vl too) and score whether their votes help.

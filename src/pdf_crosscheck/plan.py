@@ -15,7 +15,7 @@ same time is given room instead of crashing.
 
 **The video card.** An AI model reads on an NVIDIA card when the engines' PyTorch is the card's build and what it needs
 is free there (gpu.py): it still runs alone (it holds the card and a share of the processor), and its estimate is
-its card speed. runner.py looks at the card again as it starts and falls back to the processor when it's full.
+its card speed (measured on an 8 GB RTX A1000). runner.py looks at the card again as it starts and falls back to the processor when it's full.
 
 **The estimate** adds each engine's time (its seconds per page on the 7 GB reference laptop, for its pages, shared
 between its processes, and for threaded engines scaled to the cores) the way the run will lay them out: heavy ones

@@ -69,6 +69,17 @@ there with 0.75 GB to spare, and otherwise reads on the processor as before. *PD
 which it will be (**AI models on**), and the reading says where each one read. `PDF_CROSSCHECK_DEVICE=cpu` keeps them
 all on the processor.
 
+Measured on an 8 GB NVIDIA RTX A1000 (made-up scans, each model's loading counted in), and on the reference
+laptop's processor for comparison:
+
+| AI model | on the card, a page | card memory at its peak | on a processor, a page |
+|---|---|---|---|
+| PaddleOCR-VL | 49 s | 2.3 GB | 8.4 minutes (24 cores) |
+| granite-docling | 12 s | 1.2 GB | about 5 minutes |
+| Florence-2 | 8 s a picture | 1.3 GB | about 10 s |
+| Docling | 4 s | 1.0 GB | about 8 s |
+| EasyOCR | 3 s | 1.7 GB | 12 to 15 s |
+
 ## Engines
 
 25 engines in 19 families (a family votes once):
@@ -103,8 +114,8 @@ ticks them. granite-docling and PaddleOCR-VL, minutes a page on a processor, are
 
 **PaddleOCR-VL** (PaddleOCR-VL-1.8, Apache-2.0, about 1.9 GB) is PaddleOCR's document model, run through
 transformers. On one made-up scanned page it read as well as RapidOCR, and wrote the headings, bullets and signs
-(≥, ±) as they are; but on the 24-core PC's processor that page took 8.4 minutes. On an NVIDIA card it reads in
-bfloat16, which should be many times faster (not yet measured).
+(≥, ±) as they are; but on the 24-core PC's processor that page took 8.4 minutes. On an 8 GB NVIDIA RTX A1000 it
+reads in bfloat16 in about 49 seconds a page.
 
 **RapidOCR medium** (PaddleOCR's PP-OCRv6 medium models, about 140 MB) is also used only when it's ticked or named.
 On its own it reads a scan a little better than the small models RapidOCR comes with (1 to 3 points more of the
@@ -137,8 +148,8 @@ Scans whose ink is black are read as scanned: the same cleanup made the neural r
 Still to come:
 
 - **Phase 2, the rest (the 96 GB PC, with its 8 GB NVIDIA card):** MinerU (its pipeline and its 1.2B model) and
-  PP-StructureV3. Each is several GB and needs 8 to 16 GB of memory. granite-docling and PaddleOCR-VL are wired up;
-  their speed on the card is still to be measured.
+  PP-StructureV3. Each is several GB and needs 8 to 16 GB of memory. granite-docling and PaddleOCR-VL are wired up
+  and run on the card; how much their vote helps is still to be scored on the bench.
 - **Left out:** Marker and Surya (their model license needs a paid license for larger companies), olmOCR (a 7B model,
   minutes a page without a strong graphics card), TurboOCR (needs an NVIDIA card and Linux), Novalad (no released
   code), paperless-ngx (a document server running OCRmyPDF), Umi-OCR (PaddleOCR's engine again), Pandoc (doesn't read

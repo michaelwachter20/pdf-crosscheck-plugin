@@ -8,8 +8,13 @@
   alone), and EasyOCR, Docling, granite-docling, Florence-2 and PaddleOCR-VL read on the card. The card is shared
   (Civil 3D can hold most of it), so its free memory is read as each one starts (`gpu.py`, `nvidia-smi`): it goes on
   the card only when what it needs is free there with room to spare, else on the processor as before, and the
-  reading says which. The plan's estimate uses the card's speed (an estimate until measured). The engines page says
-  where the AI models will read. `PDF_CROSSCHECK_DEVICE=cpu` keeps them on the processor.
+  reading says which. The engines page says where the AI models will read. `PDF_CROSSCHECK_DEVICE=cpu` keeps them on
+  the processor. Measured on an 8 GB RTX A1000, a page: PaddleOCR-VL 49 s (501 s on the 24-core processor),
+  granite-docling 12 s, Florence-2 8 s a picture, Docling 4 s, EasyOCR 3 s, none using more than 2.3 GB of the card;
+  the plan's estimates and each model's card memory are these numbers.
+- **granite-docling reads on a video card.** There transformers fetched compiled code for some of its layers from
+  Hugging Face, which a reading (offline) can't, so it failed. Readings set `USE_HUB_KERNELS=NO`: its own layers are
+  used, and nothing downloaded with a model ever runs.
 - **PaddleOCR-VL, an engine to name.** PaddleOCR's 0.9-billion-parameter document model (PaddleOCR-VL-1.8,
   Apache-2.0, about 1.9 GB), through transformers in the PyTorch engines' Python, a family of its own, used only
   when named. It reads the page picture whole; its LaTeX signs are written as the characters (`\pm` as ±). On one
