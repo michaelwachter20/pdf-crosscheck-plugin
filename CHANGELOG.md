@@ -19,6 +19,8 @@
   Apache-2.0, about 1.9 GB), through transformers in the PyTorch engines' Python, a family of its own, used only
   when named. It reads the page picture whole; its LaTeX signs are written as the characters (`\pm` as ±). On one
   made-up scanned page it read as many words right as RapidOCR, but took 8.4 minutes on the 24-core processor.
+  Scored alone on the made-up bench, on the card, it read 91 to 94% of the right words on every scan, more than any
+  other engine; Greek letters it writes as LaTeX (`\Delta`) are written as the letters.
   Install PDF engines fetches it with the AI models, into `models\paddleocr-vl`. The PyTorch engines' Python now
   needs transformers 5 (as requirements/torch.txt already said); one with 4 is installed again.
 

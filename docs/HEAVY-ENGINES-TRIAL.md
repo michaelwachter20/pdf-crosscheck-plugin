@@ -233,5 +233,30 @@ pages; each model's loading counted in; Civil 3D closed, about 6.5 GB of the car
   headings and signs written as they are; how much its vote helps the cross-check is still to be scored.
 - granite-docling gave only 272 words for 3 pages that hold about 620, with two tables: look at what it leaves out.
 - With Civil 3D open only about 2 GB of the card was free, so the models then read on the processor (by design).
-- Next: bench the AI models on the card (`bench "...\Bench Made" --ai`, and with `--engines` naming
-  granite-docling and paddleocr-vl too) and score whether their votes help.
+**The AI models alone, on the card** (`bench "...\Bench Made" --engines easyocr,docling,granite-docling,paddleocr-vl`,
+43 minutes for 36 pages; the processor-only engines left out at the user's request):
+
+| PDF | the four voting | PaddleOCR-VL alone | wrong, unmarked (important) |
+|---|---|---|---|
+| born | 96.0% | 92.2% | 1 (1) |
+| fax-g4 | 81.5% | 92.0% | 30 (27) |
+| jpeg-q20 | 78.9% | 92.8% | 28 (20) |
+| jpeg-q8 | 65.2% | 92.7% | 57 (36) |
+| low-100dpi | 61.1% | 93.7% | 58 (39) |
+| ocr-layer | 79.2% | 92.8% | 28 (20) |
+| pdfcraft-made | 77.5% | 92.7% | 33 (27) |
+| phone-photo | 77.4% | 92.3% | 23 (18) |
+| photocopy | 62.4% | 90.8% | 29 (23) |
+| scan-200-tilt | 68.2% | 92.2% | 33 (29) |
+| scan-300-q90 | 80.7% | 92.7% | 32 (32) |
+| sideways | 80.7% | (not scored: a bench quirk on turned pages) | 37 (35) |
+
+- **PaddleOCR-VL is the best single reader on every scan**, 91 to 94% of the right words, the faded photocopy and
+  the 100 dpi scan included. On the same set in November the best single engine was RapidOCR at 83 to 85%, and the
+  full default cross-check averaged 86.7%.
+- **The four voting together do worse than PaddleOCR-VL alone** (61 to 81% on scans): EasyOCR and granite-docling
+  outvote it, granite-docling leaves much of a page out, and Docling gives no words on a scan. Its words carry no
+  boxes, and it isn't an engine that gives a page its structure (STRUCTURE_OCR), so on a page with tables only
+  EasyOCR's words were placed.
+- Next: a full bench with PaddleOCR-VL beside the default engines (needs the processor-only engines too), and then
+  decide whether it should give a scan its structure or weigh more than one OCR vote.

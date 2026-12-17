@@ -32,7 +32,10 @@ NOT_DOWNLOADED = "its model isn't downloaded yet: Install PDF engines (the AI mo
 
 # The model writes signs as LaTeX ("tolerance \(\pm 0.02\) ft"): the common ones as the characters a page shows.
 LATEX = {r"\pm": "±", r"\geq": "≥", r"\ge": "≥", r"\leq": "≤", r"\le": "≤", r"\times": "×", r"\cdot": "·",
-         r"\circ": "°", r"\%": "%", r"\approx": "≈", r"\neq": "≠", r"\deg": "°"}
+         r"\circ": "°", r"\%": "%", r"\approx": "≈", r"\neq": "≠", r"\deg": "°",
+         # A curve's delta and the like ("C-1: \Delta = 12°30'00''").
+         r"\Delta": "Δ", r"\delta": "δ", r"\alpha": "α", r"\beta": "β", r"\theta": "θ", r"\phi": "φ", r"\mu": "μ",
+         r"\pi": "π", r"\sigma": "σ", r"\Sigma": "Σ", r"\omega": "ω", r"\Omega": "Ω"}
 
 
 def models_here() -> bool:
@@ -66,8 +69,8 @@ def plain(text: str) -> str:
 
     >>> plain(r"• Slope ≤ 5.0%; tolerance \\(\\pm 0.02\\) ft on inverts.")
     '• Slope ≤ 5.0%; tolerance ± 0.02 ft on inverts.'
-    >>> plain("## 2. Criteria"), plain(r"$12+50$ to $\\geq 3$")
-    ('2. Criteria', '12+50 to ≥ 3')
+    >>> plain("## 2. Criteria"), plain(r"$12+50$ to $\\geq 3$"), plain(r"Curve C-1: \\Delta = 12°30'")
+    ('2. Criteria', '12+50 to ≥ 3', "Curve C-1: Δ = 12°30'")
     """
     text = re.sub(r"\\[()\[\]]", "", text)
     for latex, sign in sorted(LATEX.items(), key=lambda kv: -len(kv[0])):
