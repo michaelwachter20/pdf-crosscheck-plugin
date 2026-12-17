@@ -366,6 +366,20 @@ def _version(name: str, said: str) -> str:
     return found.group(0) if found else said[:16]
 
 
+def kept_digest(digest: str, cache: Path) -> str:
+    """The key a PDF's readings are kept under in `cache`: its SHA-256, or, when some of its scanned pages were read
+    turned upright, the key of the turned copy (runner.turned_digest), from the turns kept beside the readings. The
+    bench looked under the PDF's own and found nothing for a PDF scanned sideways, so its best engine scored 0%."""
+    import json
+
+    try:
+        said = json.loads((cache / runner.turns_file(digest).name).read_text(encoding="utf-8"))["pages"]
+        turns = {int(page): int(degrees) for page, degrees in said.items() if int(degrees)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        turns = {}
+    return runner.turned_digest(digest, turns) if turns else digest
+
+
 def cmd_bench(args) -> int:
     """Read every PDF in a folder that has its right answer beside it (NAME.truth.txt), and score each (bench.py)."""
     import contextlib
@@ -393,7 +407,7 @@ def cmd_bench(args) -> int:
             continue
         md = (out / f"{pdf.stem}.md").read_text(encoding="utf-8")
         data = json.loads((out / f"{pdf.stem}.json").read_text(encoding="utf-8"))
-        digest = runner.sha256(pdf)[:24]
+        digest = kept_digest(runner.sha256(pdf), places.reading_cache(out))[:24]
         engine_words = {}
         for name in data.get("engines", {}):
             kept = sorted(places.reading_cache(out).glob(f"{digest}-{name}-*.json"), key=lambda f: f.stat().st_mtime)

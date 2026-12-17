@@ -222,6 +222,23 @@ the PDFs a person picks.
 PaddleOCR-VL is the one AI model (`read --ai`); the PaddleOCR family's RapidOCR (small) and RapidOCR medium stay. The
 rest of this file is the record of how it got there.
 
+**2026-12-17, the full bench with PaddleOCR-VL** (every default engine on the processor, PaddleOCR-VL on the card;
+35 minutes for the 12 made-up PDFs; then re-scored from the kept readings with its vote weighed differently):
+
+| PaddleOCR-VL in the cross-check | average right words | |
+|---|---|---|
+| not used | 84.5% | |
+| one OCR vote (0.9, as now) | 86.3% | better on every scan, fewer wrong words marked or not |
+| weight 2.5 on scans | 87.8% | |
+| weight 5 on scans | 88.7% | unmarked important words no more than at 0.9 |
+| PaddleOCR-VL alone | 91.8 to 94.5% on every scan | |
+
+- On a scanned page with a table, PaddleOCR-VL (like PdfCraft OCR) sits out: its words have no positions, so its
+  table words can't be told from the rest of the page (compose.compose_page). Page 2 of every made-up PDF has tables,
+  so that's a third of the bench where it adds nothing.
+- Open: weigh it more on scans; give its words positions (its "Spotting:" task) so it votes on table pages and can
+  give a scan its structure.
+
 **2026-12-17, the AI models on the video card** (8 GB NVIDIA RTX A1000, PyTorch 2.16 for CUDA 13.4; made-up bench
 pages; each model's loading counted in; Civil 3D closed, about 6.5 GB of the card free):
 

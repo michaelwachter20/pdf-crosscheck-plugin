@@ -409,6 +409,24 @@ class InstallTest(unittest.TestCase):
         box = next(f for f in page["fields"] if f.get("option") == "--to")
         self.assertEqual(box["kind"], "folder")
 
+    def test_bench_finds_the_readings_of_turned_pages(self):
+        """A PDF scanned sideways is read from a copy with its pages turned upright, kept under that copy's key; the
+        bench looked under the PDF's own, found no engine's reading, and scored its best engine 0%."""
+        import json
+        import tempfile
+
+        from pdf_crosscheck import runner
+
+        digest = "ab" * 32
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder)
+            self.assertEqual(cli.kept_digest(digest, cache), digest, "no turns kept: the PDF's own key")
+            (cache / runner.turns_file(digest).name).write_text(json.dumps({"pages": {"1": 90, "2": 90, "3": 0}}),
+                                                                encoding="utf-8")
+            self.assertEqual(cli.kept_digest(digest, cache), runner.turned_digest(digest, {1: 90, 2: 90}))
+            (cache / runner.turns_file(digest).name).write_text(json.dumps({"pages": {"1": 0}}), encoding="utf-8")
+            self.assertEqual(cli.kept_digest(digest, cache), digest, "upright pages: nothing was turned")
+
     def test_engines_page_reads_as_a_report(self):
         said = io.StringIO()
         with contextlib.redirect_stdout(said):

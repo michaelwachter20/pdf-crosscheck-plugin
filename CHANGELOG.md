@@ -2,6 +2,10 @@
 
 ## v0.2.0 (unreleased)
 
+- **The bench scores a PDF scanned sideways.** Its pages are read from a copy turned upright, and the readings are
+  kept under that copy's key; the bench looked under the PDF's own, found no engine's reading, and gave its best
+  engine 0%. It looks under the turned copy's key now (`cli.kept_digest`).
+
 - **PaddleOCR-VL is the AI model; EasyOCR, Docling, granite-docling and Florence-2 are removed.** Scored on the
   made-up bench on the video card, PaddleOCR-VL alone read 91 to 94% of the right words on every scan, more than any
   other engine, while the other four each read less and, voting beside it, outvoted it (the four together 61 to 81%).
