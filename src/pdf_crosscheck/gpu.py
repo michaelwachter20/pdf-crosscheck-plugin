@@ -1,9 +1,8 @@
 """The NVIDIA video card, for the AI models (the PyTorch engines): whether there is one they can use, how much of its
 memory is free now, which CUDA its driver runs, and whether the engines' PyTorch is the build that can use it.
 
-Only the AI models use a card, and only an NVIDIA one (PyTorch's CUDA builds): EasyOCR, Docling, granite-docling,
-Florence-2 and PaddleOCR-VL. The other engines (Tesseract, RapidOCR, docTR, the text-layer readers) take seconds a page
-on the processor and have no use for one.
+Only the AI model uses a card, and only an NVIDIA one (PyTorch's CUDA builds): PaddleOCR-VL. The other engines
+(Tesseract, RapidOCR, docTR, the text-layer readers) take seconds a page on the processor and have no use for one.
 
 The card is shared: Civil 3D, a browser or Teams may hold gigabytes of its memory, and an engine that runs out of it
 fails. So the card's free memory is read when an engine is about to start (`nvidia-smi`, which comes with NVIDIA's

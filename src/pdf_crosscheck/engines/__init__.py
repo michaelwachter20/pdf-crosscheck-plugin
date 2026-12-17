@@ -1,8 +1,8 @@
 """The registry of engines: who they are, which family they belong to, how much their vote counts, what they need.
 
 **Kinds.** `text` engines read the text layer, `ocr` engines read the page's picture, `table` engines only find
-tables (their grids are compared with each other, compose.py), `describe` engines write a sentence about each
-picture (Florence-2).
+tables (their grids are compared with each other, compose.py). (A `describe` kind, an engine that writes a sentence
+about each picture, is still understood by the rest of the code; Florence-2 was one, and was removed.)
 
 **Families.** Readers built on the same engine make the same mistakes, so they vote once: pdfplumber is built on
 pdfminer, LiteParse on PDFium, OCRmyPDF's OCR is Tesseract. A family's vote goes to its best-weighted member's
@@ -17,10 +17,11 @@ start (and its cap, with room to grow, runner.py); `seconds_per_page` is its spe
 the time estimate; `heavy` engines run alone, light ones side by side; `split` engines read one page at a time
 single-threaded, so a long PDF is split between several of their processes, one per core that's free.
 
-**The video card.** The AI models (`gpu_gb` set) read on an NVIDIA card when the engines' PyTorch is its CUDA build
-and what they need is free on the card as they start (gpu.py); otherwise on the processor, as every other engine.
+**The video card.** The AI model (`gpu_gb` set: PaddleOCR-VL) reads on an NVIDIA card when the engines' PyTorch is
+its CUDA build and what it needs is free on the card as it starts (gpu.py); otherwise on the processor, as every
+other engine.
 
-**Pythons.** Most engines run in the light engines' Python (.venv-engines); the ones that need PyTorch in .venv-torch,
+**Pythons.** Most engines run in the light engines' Python (.venv-engines); the one that needs PyTorch in .venv-torch,
 so its size and pinned packages never touch the others. Both are in the engines folder (places.py), built with a
 Python their packages are published for. `python` names that folder ("" = the Python running this); until it's
 installed, the engine is asked in the Python running this (where the text-layer readers already are).
@@ -202,27 +203,16 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
     Engine("rapidocr-medium", "PaddleOCR medium models (RapidOCR)", "paddle", "ocr", "pdf_crosscheck.engines.more_ocr",
            OCR, min_free_gb=1.2, seconds_per_page=8, source=PY + "; PaddleOCR's PP-OCRv6 medium models",
            license="Apache-2.0", on_by_default=False),
-    # The AI models on the video card, measured 2026-12-17 on an 8 GB NVIDIA RTX A1000 (made-up scans, its model's
-    # loading counted in): gpu_seconds_per_page a page, and gpu_gb the card memory it took at its peak with some to
-    # spare (EasyOCR 1.7 GB, PaddleOCR-VL 2.3, Florence-2 1.3, granite-docling 1.2, Docling 1.0).
-    Engine("easyocr", "EasyOCR", "easyocr", "ocr", "pdf_crosscheck.engines.torch_engines", OCR_LOOSE,
-           min_free_gb=1.5, seconds_per_page=15, heavy=True, python=TORCH,
-           source=PY + " (PyTorch)", license="Apache-2.0", gpu_gb=2.0, gpu_seconds_per_page=3),
-    # PaddleOCR-VL: PaddleOCR's 0.9-billion-parameter document model reads the page picture whole, through
-    # transformers. 8.4 minutes a page on the 24-core PC's processor (501 s), 49 s on the card: only when named.
+    # The AI model: PaddleOCR-VL, PaddleOCR's 0.9-billion-parameter document model, reads the page picture whole,
+    # through transformers. Alone on the made-up bench it read 91 to 94% of the right words on every scan, more than
+    # any other engine. On an 8 GB NVIDIA RTX A1000 49 s a page, 2.3 GB of the card at its peak (measured
+    # 2026-12-17); 8.4 minutes a page on the 24-core PC's processor. Like the AI models before it, it reads only when
+    # asked for (`read --ai`, or ticked). EasyOCR, Docling, granite-docling and Florence-2 were removed: on the same
+    # bench they read less than it and, voting with it, outvoted it.
     Engine("paddleocr-vl", "PaddleOCR-VL 1.8 (0.9B document model)", "paddleocr-vl", "ocr",
            "pdf_crosscheck.engines.vl_engines", OCR_LOOSE, min_free_gb=4.5, seconds_per_page=1000, heavy=True,
            python=TORCH, source="transformers + weights PaddlePaddle/PaddleOCR-VL-1.8 (PyTorch)",
-           license="Apache-2.0", on_by_default=False, gpu_gb=2.6, gpu_seconds_per_page=50),
-    # --- layout models (phase 2: they come in by themselves where there's memory for them) ------------------------
-    Engine("docling", "Docling (layout, TableFormer)", "docling-parse", "text", "pdf_crosscheck.engines.docling_engines",
-           TEXT, min_free_gb=2.5, seconds_per_page=8, heavy=True, python=TORCH,
-           source=PY + " (PyTorch); models from Hugging Face", license="MIT", gpu_gb=1.5, gpu_seconds_per_page=4),
-    Engine("granite-docling", "granite-docling (258M document model)", "granite", "ocr",
-           "pdf_crosscheck.engines.docling_engines", OCR_LOOSE, min_free_gb=4.0, seconds_per_page=300, heavy=True,
-           python=TORCH, source="Docling + weights ibm-granite/granite-docling-258M (PyTorch)",
-           license="Apache-2.0", on_by_default=False,    # minutes a page on a CPU: only when it's asked for
-           gpu_gb=1.5, gpu_seconds_per_page=12),
+           license="Apache-2.0", gpu_gb=2.6, gpu_seconds_per_page=50),
     # --- tables ---------------------------------------------------------------------------------------------------
     Engine("camelot", "Camelot (ruled tables)", "camelot", "table", "pdf_crosscheck.engines.tables",
            min_free_gb=0.5, seconds_per_page=1, source=PY, license="MIT"),
@@ -230,27 +220,21 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
            seconds_per_page=1, source=PY + " + Java runtime", license="MIT"),
     Engine("img2table", "img2table (tables in scans)", "img2table", "table", "pdf_crosscheck.engines.tables",
            min_free_gb=0.8, seconds_per_page=4, source=PY + " (OpenCV, with Tesseract)", license="MIT"),
-    # --- pictures -------------------------------------------------------------------------------------------------
-    Engine("florence", "Florence-2 (describes pictures)", "florence", "describe", "pdf_crosscheck.engines.torch_engines",
-           min_free_gb=1.2, seconds_per_page=10, heavy=True, python=TORCH,
-           source="Weights florence-community/Florence-2-base from Hugging Face (PyTorch)", license="MIT",
-           gpu_gb=1.5, gpu_seconds_per_page=8),
 )}
 
-# The engines a reading uses when none are named: every one but the AI models (`heavy`: a PyTorch model takes every
-# core and gigabytes of memory while it reads) and those that must be asked for: the AI models never run unless the
-# person ticks them.
+# The engines a reading uses when none are named: every one but the AI model (`heavy`: it takes the video card, or
+# every core and gigabytes of memory, while it reads) and those that must be asked for: the AI model never runs
+# unless the person ticks it.
 DEFAULT = tuple(name for name, engine in ENGINES.items() if engine.on_by_default and not engine.heavy)
-# What `read --ai` adds: the AI models that are on when asked for (granite-docling, minutes a page, still only when
-# it's named).
+# What `read --ai` adds: the AI model (PaddleOCR-VL).
 AI_MODELS = tuple(name for name, engine in ENGINES.items() if engine.on_by_default and engine.heavy)
 
 # Which text-layer engine gives a page its structure (headings, paragraphs, tables), best first, and which OCR engine
 # does on a scan. The first one that read the page is used; the others only vote on its words.
 STRUCTURE_TEXT = ("pdfplumber", "pymupdf", "pypdfium2", "poppler", "pdfminer", "liteparse", "pdfcraft")
-STRUCTURE_OCR = ("tesseract", "ocrmypdf", "onnxtr", "rapidocr", "windows-ocr", "easyocr", "pdfcraft-ocr")
+STRUCTURE_OCR = ("tesseract", "ocrmypdf", "onnxtr", "rapidocr", "windows-ocr", "pdfcraft-ocr")
 # Table engines whose grids give a page its tables, best first (pdfplumber's and PyMuPDF's come with their words).
-STRUCTURE_TABLES = ("pdfplumber", "pymupdf", "docling", "camelot", "tabula", "img2table")
+STRUCTURE_TABLES = ("pdfplumber", "pymupdf", "camelot", "tabula", "img2table")
 # The ones of those that find tables on scans (the others read the text layer, so they look on text pages only).
-SCAN_TABLES = {"img2table", "docling"}
-TEXT_TABLES = {"pdfplumber", "pymupdf", "docling", "camelot", "tabula"}
+SCAN_TABLES = {"img2table"}
+TEXT_TABLES = {"pdfplumber", "pymupdf", "camelot", "tabula"}

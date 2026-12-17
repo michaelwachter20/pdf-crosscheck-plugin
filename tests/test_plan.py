@@ -19,8 +19,7 @@ def load_tests(loader, tests, ignore):
     tests.addTests(doctest.DocTestSuite(more_text))
     tests.addTests(doctest.DocTestSuite(cli))
     tests.addTests(doctest.DocTestSuite(progress))
-    from pdf_crosscheck.engines import docling_engines, tables
-    tests.addTests(doctest.DocTestSuite(docling_engines))
+    from pdf_crosscheck.engines import tables
     tests.addTests(doctest.DocTestSuite(tables))
     from pdf_crosscheck import wordlist
     tests.addTests(doctest.DocTestSuite(wordlist))
@@ -31,15 +30,15 @@ class PatienceTest(unittest.TestCase):
     def test_a_queue_gives_engines_more_time(self):
         from pdf_crosscheck import runner
 
-        easyocr = engines.ENGINES["easyocr"]
+        model = engines.ENGINES["paddleocr-vl"]
         with mock.patch.dict("os.environ", {"PDF_CROSSCHECK_PATIENCE": ""}):
-            usual = runner.time_allowed(easyocr, 228)
+            usual = runner.time_allowed(model, 228)
         with mock.patch.dict("os.environ", {"PDF_CROSSCHECK_PATIENCE": "3"}):
-            patient = runner.time_allowed(easyocr, 228)
+            patient = runner.time_allowed(model, 228)
         with mock.patch.dict("os.environ", {"PDF_CROSSCHECK_PATIENCE": "0.1"}):
-            never_less = runner.time_allowed(easyocr, 228)
-        self.assertEqual(usual, 120 + 600 + 15 * 228 * 4)
-        self.assertEqual(patient, 120 + 600 + 15 * 228 * 4 * 3, "its pages get 3 times the time, not its start")
+            never_less = runner.time_allowed(model, 228)
+        self.assertEqual(usual, 120 + 600 + 1000 * 228 * 4)
+        self.assertEqual(patient, 120 + 600 + 1000 * 228 * 4 * 3, "its pages get 3 times the time, not its start")
         self.assertEqual(never_less, usual)
 
 
@@ -163,22 +162,23 @@ class PlanTest(unittest.TestCase):
         engines._checked.update(self.saved)
 
     def test_heavy_engine_left_out_where_it_cant_fit(self):
-        small = Machine(2.5, 1.5, 4, "")
-        made = plan.make(["tesseract", "florence"], pages(2, "mixed"), here=small)
-        self.assertIn("florence", [name for name, _why in made.skipped], "1.2 GB free can't be had on a 2.5 GB computer")
+        small = Machine(4.0, 3.0, 4, "")
+        made = plan.make(["tesseract", "paddleocr-vl"], pages(2, "mixed"), here=small)
+        self.assertIn("paddleocr-vl", [name for name, _why in made.skipped],
+                      "4.5 GB free can't be had on a 4 GB computer")
         self.assertIn("tesseract", [s.engine.name for s in made.steps])
 
     def test_heavy_engine_left_out_while_memory_is_short(self):
-        made = plan.make(["tesseract", "granite-docling"], pages(2), here=LAPTOP)
-        self.assertIn("granite-docling", [name for name, _why in made.skipped],
-                      "it runs alone and needs 4 GB free: with 2.5 free it isn't counted in the estimate")
-        self.assertIn("granite-docling", [s.engine.name for s in plan.make(["granite-docling"], pages(2), here=BIG).steps])
+        made = plan.make(["tesseract", "paddleocr-vl"], pages(2), here=LAPTOP)
+        self.assertIn("paddleocr-vl", [name for name, _why in made.skipped],
+                      "it runs alone and needs 4.5 GB free: with 2.5 free it isn't counted in the estimate")
+        self.assertIn("paddleocr-vl", [s.engine.name for s in plan.make(["paddleocr-vl"], pages(2), here=BIG).steps])
 
     def test_kept_reading_never_left_out_for_memory(self):
-        made = plan.make(["granite-docling"], pages(2), here=LAPTOP,
-                         kept=lambda engine, pages: engine.name == "granite-docling")
+        made = plan.make(["paddleocr-vl"], pages(2), here=LAPTOP,
+                         kept=lambda engine, pages: engine.name == "paddleocr-vl")
         self.assertEqual(made.skipped, [], "its reading is in the cache: no memory needed")
-        self.assertEqual([(s.engine.name, s.memory_gb) for s in made.steps], [("granite-docling", 0.0)])
+        self.assertEqual([(s.engine.name, s.memory_gb) for s in made.steps], [("paddleocr-vl", 0.0)])
 
     def test_long_scan_split_across_cores(self):
         made = plan.make(["tesseract"], pages(200), here=BIG)
@@ -189,7 +189,7 @@ class PlanTest(unittest.TestCase):
         self.assertLess(laptop.processes, step.processes, "fewer on a laptop with little memory free")
 
     def test_threaded_and_heavy_engines_get_every_core(self):
-        made = plan.make(["onnxtr", "easyocr"], pages(3), here=BIG)
+        made = plan.make(["onnxtr", "paddleocr-vl"], pages(3), here=BIG)
         self.assertTrue(all(s.threads == 16 for s in made.steps))
 
     def test_pages_by_kind(self):
@@ -200,7 +200,7 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(by["tesseract"], [3], "--fast: no OCR on clean text pages")
 
     def test_estimate_lays_heavy_after_light(self):
-        made = plan.make(["pdfplumber", "pypdfium2", "easyocr"], pages(10, "text"), here=LAPTOP)
+        made = plan.make(["pdfplumber", "pypdfium2", "paddleocr-vl"], pages(10, "text"), here=BIG)
         heavy = sum(s.seconds for s in made.steps if s.engine.heavy)
         self.assertGreaterEqual(made.seconds, heavy)
         self.assertIn("minute", made.describe())
@@ -224,28 +224,33 @@ class EngineTicksTest(unittest.TestCase):
         return json.loads(out.getvalue().strip().splitlines()[-1])
 
     def test_only_installed_engines_that_fit_this_computer(self):
-        answer = self.answer("--names", Machine(4.0, 2.0, 4, ""), missing=("pdfcraft", "pdfcraft-ocr"))
+        answer = self.answer("--names", Machine(8.0, 2.0, 4, ""), missing=("pdfcraft", "pdfcraft-ocr"))
         listed = {c["value"]: c for c in answer["choices"]}
         self.assertEqual(listed["tesseract"]["label"], "Tesseract (OCR)")
         self.assertNotIn("pdfcraft", listed, "one not installed isn't offered")
-        self.assertNotIn("granite-docling", listed, "nor one this computer hasn't the memory for at all")
-        self.assertIn("florence", listed, "one waiting for memory to be free is offered: it runs when there is")
+        self.assertIn("paddleocr-vl", listed, "one waiting for memory to be free is offered: it runs when there is")
+        self.assertNotIn("paddleocr-vl", {c["value"] for c in self.answer("--names", Machine(4.0, 2.0, 4, ""))["choices"]},
+                         "nor one this computer hasn't the memory for at all")
         self.assertEqual(list(listed), [n for n in engines.ENGINES if n in listed], "in the registry's order")
-        self.assertTrue(listed["easyocr"]["label"].endswith(" *") and answer["note"].startswith("* An AI model"),
-                        "the AI models are marked, and the note says what that means")
+        self.assertTrue(listed["paddleocr-vl"]["label"].endswith(" *") and answer["note"].startswith("* The AI model"),
+                        "the AI model is marked, and the note says what that means")
 
-    def test_granite_docling_only_when_asked_for(self):
+    def test_rapidocr_medium_only_when_asked_for(self):
         answer = self.answer("--names", BIG)
         on = {c["value"]: c["on"] for c in answer["choices"]}
-        self.assertFalse(on["granite-docling"], "minutes a page: not ticked at first")
-        self.assertNotIn("granite-docling", engines.DEFAULT, "nor used by `read` when no engines are named")
-        self.assertNotIn("granite-docling", engines.AI_MODELS, "nor by `read --ai`: only when it's named")
+        self.assertFalse(on["rapidocr-medium"], "not ticked at first")
+        self.assertNotIn("rapidocr-medium", engines.DEFAULT, "nor used by `read` when no engines are named")
+        self.assertNotIn("rapidocr-medium", engines.AI_MODELS, "nor by `read --ai`: only when it's named")
 
     def test_ai_models_only_when_ticked(self):
-        """The AI models take the whole computer while they read: never by default, only with --ai or when named, and
-        never ticked for the person."""
+        """The AI model takes the video card or the whole computer while it reads: never by default, only with --ai or
+        when named, and never ticked for the person. PaddleOCR-VL is the only one (EasyOCR, Docling, granite-docling
+        and Florence-2 were removed)."""
         heavy = {name for name, e in engines.ENGINES.items() if e.heavy}
-        self.assertEqual(set(engines.AI_MODELS), {"easyocr", "docling", "florence"})
+        self.assertEqual(set(engines.AI_MODELS), {"paddleocr-vl"})
+        self.assertEqual(heavy, {"paddleocr-vl"})
+        for gone in ("easyocr", "docling", "granite-docling", "florence"):
+            self.assertNotIn(gone, engines.ENGINES)
         self.assertFalse(heavy & set(engines.DEFAULT), "no AI model in the default list")
         on = {c["value"]: c["on"] for c in self.answer("--names", BIG)["choices"]}
         self.assertTrue(all(not v for k, v in on.items() if k in heavy), "the AI models start unticked")
@@ -281,24 +286,22 @@ class EngineTicksTest(unittest.TestCase):
             return said.getvalue()
 
         plain, ai = planned(), planned("--ai")
-        self.assertNotIn("EasyOCR", plain, "no AI model without --ai")
-        self.assertIn("EasyOCR", ai)
-        self.assertIn("Docling", planned("--engines", "tesseract,docling"), "named, it's used")
+        self.assertNotIn("PaddleOCR-VL", plain, "no AI model without --ai")
+        self.assertIn("PaddleOCR-VL", ai)
+        self.assertIn("PaddleOCR medium", planned("--engines", "tesseract,rapidocr-medium"), "named, it's used")
         named_ai = planned("--engines", "tesseract", "--ai")
         self.assertIn("Tesseract", named_ai)
-        self.assertIn("EasyOCR", named_ai, "--ai adds the AI models to the engines named")
+        self.assertIn("PaddleOCR-VL", named_ai, "--ai adds the AI model to the engines named")
 
     def test_check_this_computer(self):
         laptop = self.answer("--suggest", Machine(6.8, 1.8, 12, ""))
         self.assertIn("tesseract", laptop["tick"])
-        self.assertNotIn("docling", laptop["tick"], "an AI model needing more memory free than there is now")
-        self.assertNotIn("granite-docling", laptop["tick"])
-        self.assertIn("Docling (needs 2.5 GB free, 1.8 GB is free now)", laptop["note"])
+        self.assertNotIn("paddleocr-vl", laptop["tick"], "an AI model needing more memory free than there is now")
+        self.assertIn("PaddleOCR-VL (needs 4.5 GB free, 1.8 GB is free now)", laptop["note"])
         big = self.answer("--suggest", BIG)
         self.assertIn("tesseract", big["tick"])
-        self.assertNotIn("docling", big["tick"], "an AI model is ticked only by hand, even with memory to spare")
-        self.assertNotIn("granite-docling", big["tick"], "too slow for every page even with memory to spare")
-        self.assertIn("granite-docling (about 4 minutes a page here)", big["note"])
+        self.assertNotIn("paddleocr-vl", big["tick"], "an AI model is ticked only by hand, even with memory to spare")
+        self.assertIn("PaddleOCR-VL (about", big["note"])
 
     def test_the_page_asks_for_it(self):
         manifest = json.loads((Path(__file__).parents[1] / "plugin.json").read_text(encoding="utf-8"))
@@ -307,7 +310,8 @@ class EngineTicksTest(unittest.TestCase):
         self.assertEqual((field["kind"], field["choices_from"], field["suggest_from"]),
                          ("ticks", "engines --names", "engines --suggest"))
         ai = next(f for f in read["fields"] if f.get("option") == "--ai")
-        self.assertEqual(ai["kind"], "tick", "the AI models have a tick of their own on the page")
+        self.assertEqual(ai["kind"], "tick", "the AI model has a tick of its own on the page")
+        self.assertIn("PaddleOCR-VL", ai["label"])
         self.assertFalse(ai.get("more"), "shown, not hidden under more options")
         pdfs = next(f for f in read["fields"] if f.get("name") == "pdf")
         self.assertEqual(pdfs["kind"], "files", "the person picks one or several PDFs")

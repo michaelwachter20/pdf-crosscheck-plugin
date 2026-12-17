@@ -2,6 +2,14 @@
 
 ## v0.2.0 (unreleased)
 
+- **PaddleOCR-VL is the AI model; EasyOCR, Docling, granite-docling and Florence-2 are removed.** Scored on the
+  made-up bench on the video card, PaddleOCR-VL alone read 91 to 94% of the right words on every scan, more than any
+  other engine, while the other four each read less and, voting beside it, outvoted it (the four together 61 to 81%).
+  `read --ai` and *Also read with the AI model* now add PaddleOCR-VL; it's still never ticked for you. The PyTorch
+  engines' Python holds only PyTorch and transformers now, and *Install PDF engines* no longer fetches the removed
+  models (about 2.2 GB less). Tables come from pdfplumber, PyMuPDF, Camelot and Tabula on text pages and img2table on
+  scans; a picture has no sentence describing it any more.
+
 - **The AI models read on an NVIDIA video card.** Every engine ran on the processor: PyTorch was its processor
   build, Docling was told "cpu", EasyOCR `gpu=False`. With an NVIDIA card of 4 GB or more, Install PDF engines now
   puts in PyTorch's CUDA build for the card's driver (trying PyTorch's CUDA indexes newest first, from its own index

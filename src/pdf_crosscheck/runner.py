@@ -160,7 +160,7 @@ def patience() -> float:
 def time_allowed(engine: Engine, pages: int) -> float:
     """How long one worker process may take for `pages` pages before it's stopped: four times its speed (times
     patience()), with time to start. An AI model takes minutes to load its models before its first page, so a short
-    reading (Docling: 4 pages, 8 seconds each) mustn't be stopped while it's still loading. On the video card it's
+    reading (4 pages, 8 seconds each) mustn't be stopped while it's still loading. On the video card it's
     given its processor time all the same: the card's speed is an estimate until measured, and a card another program
     is busy with is slower.
 
@@ -184,7 +184,7 @@ def _one_process(engine: Engine, work: Path, copy: Path, pages: list[int], cap: 
     timeout = time_allowed(engine, len(pages))
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PDF_CROSSCHECK_THREADS": str(threads),
            "PDF_CROSSCHECK_DEVICE": device,
-           "PDF_CROSSCHECK_CAP_GB": str(round(cap, 2)),     # an engine may size its own work to it (EasyOCR)
+           "PDF_CROSSCHECK_CAP_GB": str(round(cap, 2)),     # an engine may size its own work to it
            # The maths libraries set aside working memory for every thread they start: they get the engine's count.
            **{name: str(threads) for name in ("OMP_THREAD_LIMIT", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                                                 "MKL_NUM_THREADS", "NUMEXPR_MAX_THREADS")},

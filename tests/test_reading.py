@@ -140,10 +140,6 @@ class ReadingTest(unittest.TestCase):
                 self.assertIn(word, words, f"{word!r} is in the Markdown")
         if self.ocr:
             self.assertIn("Text in it: MH-3 DETAIL", markdown, "the picture's own text, read by OCR")
-        # Florence-2 is an AI model, so it reads only when asked for (--ai): checked when a reading used it.
-        if ENGINES["florence"].available()[0] and "Florence-2 (describes pictures):" in said.split("not used:")[0]:
-            figure = next(e for p in data["pages"] for e in p["elements"] if e["kind"] == "figure")
-            self.assertTrue(figure["description"], "Florence-2 describes the picture")
 
     def test_page_on_a_larger_sheet(self):
         """A printed book's PDF: the page is the crop box of a larger sheet, a printer's note in the margin. Every
@@ -295,7 +291,7 @@ class ReadingTest(unittest.TestCase):
             self.assertLess(ink, 100, f"{source.name}: its ink is dark for the engines")
 
     def test_bench_with_chosen_engines(self):
-        """`bench --engines` reads with those engines only: how granite-docling, never in a reading unless named, is
+        """`bench --engines` reads with those engines only: how RapidOCR medium, never in a reading unless named, is
         scored."""
         folder = self.home / "bench"
         folder.mkdir(exist_ok=True)

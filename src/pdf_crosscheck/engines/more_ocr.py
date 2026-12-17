@@ -28,7 +28,7 @@ from ..model import PageReading, Word, words_from_line
 from . import MODELS as ENGINE_MODELS
 from . import render
 
-# docTR's models go into the engines folder's `models\onnxtr` (not Git), like Docling's: by default OnnxTR puts
+# docTR's models go into the engines folder's `models\onnxtr` (not Git), like PaddleOCR-VL's: by default OnnxTR puts
 # them in ~\.cache\onnxtr in the user's profile, which removing the engines wouldn't clean up.
 ONNXTR_MODELS = ENGINE_MODELS / "onnxtr"
 # PaddleOCR's PP-OCRv6 medium models (rapidocr-medium), about 140 MB: RapidOCR's wheel has only the small ones, and

@@ -13,11 +13,10 @@
 `read` reads each PDF given, one after another, and writes NAME.md, NAME.review.md and NAME.json for each into the
 output folder (default Documents\\PDF Crosscheck); a second PDF of the same name gets "NAME (2)". The output folder
 may not be a PDF's own folder or inside it: a PDF in a job folder leaves that folder untouched. One PDF that can't be
-read doesn't stop the others. Without `--engines` it uses every engine but the AI models (EasyOCR, Docling,
-Florence-2: each takes every core and gigabytes of memory while it reads), which come in only with `--ai`, and
-granite-docling, PaddleOCR-VL and RapidOCR medium, used only when named (the first two take minutes a page on a
-processor; on an NVIDIA video card the AI models read there when they fit: gpu.py). `--fast` doesn't OCR pages that have a clean text
-layer (OCR still reads scans and pictures). `--pages` applies to every PDF given. Before reading each PDF it says the
+read doesn't stop the others. Without `--engines` it uses every engine but the AI model (PaddleOCR-VL: it takes the
+NVIDIA video card, or every core for minutes a page, while it reads: gpu.py), which comes in only with `--ai`, and
+RapidOCR medium, used only when named. `--fast` doesn't OCR pages that have a clean text layer (OCR still reads scans
+and pictures). `--pages` applies to every PDF given. Before reading each PDF it says the
 plan (plan.py): which engines, how many at once on this computer, about how long; `--plan` stops there.
 
 It is Project Analyzer's plug-in page "Read PDFs thoroughly": the person picks the PDFs; Project Analyzer never reads
@@ -110,8 +109,8 @@ def _read_one(pdf: Path, args, stem: str) -> int:
 
 def _read_into(pdf: Path, args, stem: str, out: Path) -> int:
     """The reading itself, its work kept in the output folder (_read_one)."""
-    # The engines named, else the default list; the AI models only when they're named or asked for (--ai, which adds
-    # them to either: the window's tick and its "Engines to use" boxes can both be used).
+    # The engines named, else the default list; the AI model only when it's named or asked for (--ai, which adds it
+    # to either: the window's tick and its "Engines to use" boxes can both be used).
     wanted = [e.strip() for e in args.engines.split(",")] if args.engines else list(DEFAULT)
     if args.ai:
         wanted += [name for name in AI_MODELS if name not in wanted]
@@ -223,27 +222,23 @@ ABOUT = {
     "pypdfium2": "text (Google's PDF engine)", "pypdf": "text (pure Python)", "pymupdf": "text and tables (MuPDF)",
     "poppler": "text (the xpdf line)", "pdfcraft": "text (ArtCraft's PdfCraft)", "liteparse": "text (PDFium, Node)",
     "pdf2md": "text (Mozilla's PDF.js, Node)", "opendataloader": "text in its own reading order (Java)",
-    "docling": "layout, tables, kinds of picture", "tesseract": "OCR (Google's Tesseract)",
+    "tesseract": "OCR (Google's Tesseract)",
     "ocrmypdf": "OCR, straightens pages first (Tesseract)", "pdfcraft-ocr": "OCR (ArtCraft's PdfCraft)",
     "windows-ocr": "OCR built into Windows", "onnxtr": "OCR, neural (docTR)", "rapidocr": "OCR, PaddleOCR's models",
-    "rapidocr-medium": "OCR, PaddleOCR's larger models (slower)", "easyocr": "OCR, neural (PyTorch)",
-    "granite-docling": "reads whole pages (a small document model)",
+    "rapidocr-medium": "OCR, PaddleOCR's larger models (slower)",
     "paddleocr-vl": "reads whole pages (PaddleOCR's document model)",
     "camelot": "ruled tables", "tabula": "tables (Java)", "img2table": "tables in scans",
-    "florence": "describes each picture in a sentence",
 }
 # What each kind of engine is called after its name in the window's tick boxes.
 KIND_WORDS = {"text": "text", "ocr": "OCR", "table": "tables", "describe": "pictures"}
 # The short names the engines page shows.
 SHORT = {"pypdfium2": "PDFium", "pymupdf": "PyMuPDF", "poppler": "Poppler", "pdfcraft": "PdfCraft",
-         "pdf2md": "pdf2md", "opendataloader": "OpenDataLoader", "docling": "Docling", "tesseract": "Tesseract",
+         "pdf2md": "pdf2md", "opendataloader": "OpenDataLoader", "tesseract": "Tesseract",
          "ocrmypdf": "OCRmyPDF", "pdfcraft-ocr": "PdfCraft OCR", "onnxtr": "docTR", "rapidocr": "RapidOCR",
-         "rapidocr-medium": "RapidOCR medium", "granite-docling": "granite-docling", "paddleocr-vl": "PaddleOCR-VL",
-         "camelot": "Camelot",
-         "img2table": "img2table",
-         "florence": "Florence-2", "pdfminer": "pdfminer.six"}
+         "rapidocr-medium": "RapidOCR medium", "paddleocr-vl": "PaddleOCR-VL", "camelot": "Camelot",
+         "img2table": "img2table", "pdfminer": "pdfminer.six"}
 SECTIONS = (("READ THE TEXT A PDF ALREADY HAS", "text"), ("READ THE PAGE AS A PICTURE (OCR)", "ocr"),
-            ("FIND TABLES", "table"), ("PICTURES AND LAYOUT", "describe"))
+            ("FIND TABLES", "table"))
 RULE = "-" * 92
 
 
@@ -260,18 +255,18 @@ def cmd_engines(args) -> int:
     if args.names:
         # The "Engines to use" tick boxes of Project Analyzer's page: every engine installed that this computer has
         # the memory for (one waiting for memory to be free is listed: it runs when there is), ticked as `read`
-        # uses them when none are named, so the AI models start unticked, and marked.
+        # uses them when none are named, so the AI model starts unticked, and marked.
         print(json.dumps({"choices": [{"value": name, "label": _tick_label(name), "on": name in DEFAULT}
                                       for name in listed], "note": HEAVY_NOTE}))
         return 0
     if args.suggest:
-        # "Check this computer": the ones it runs well now, and why the others are left out. Never the AI models:
-        # they take the whole computer while they read, so they're the person's own choice, ticked by hand.
+        # "Check this computer": the ones it runs well now, and why the others are left out. Never the AI model: it
+        # takes the video card or the whole computer while it reads, so it's the person's own choice, ticked by hand.
         left = {name: plan.why_not_here(ENGINES[name], here) for name in listed}
         tick = [name for name in listed if not left[name] and not ENGINES[name].heavy]
         out = "; ".join(f"{SHORT.get(n, ENGINES[n].title)} ({why})" for n, why in left.items() if why)
         print(json.dumps({"tick": tick, "note": f"{here.describe()}: {len(tick)} of {len(listed)} ticked."
-                          + (f" Left out: {out}." if out else "") + " The AI models (*) are ticked only by hand."}))
+                          + (f" Left out: {out}." if out else "") + " The AI model (*) is ticked only by hand."}))
         return 0
     rows = []
     for engine in ENGINES.values():
@@ -289,7 +284,7 @@ def cmd_engines(args) -> int:
     print(f"  Video card{'s' if len(cards) > 1 else ' '}     {cards[0]}")
     for card in cards[1:]:
         print(f"                  {card}")
-    print(f"  AI models on    {_ai_models_on()}")
+    print(f"  AI model on     {_ai_models_on()}")
     print(f"  Ready           {ready} of {len(rows)} engines")
     waiting = [SHORT.get(e.name, e.title) for e, s, _v in rows if s in ("too big here", "waits for memory")]
     if waiting:
@@ -327,25 +322,25 @@ def cmd_engines(args) -> int:
     return 0
 
 
-HEAVY_NOTE = ("* An AI model: it needs a lot of memory and every core, runs on its own, and slows the rest of the "
-              "computer while it reads. Off unless you tick it.")
+HEAVY_NOTE = ("* The AI model: it reads on the NVIDIA video card when it has room, else it needs every core for "
+              "minutes a page. Off unless you tick it.")
 
 
 def _tick_label(name: str) -> str:
     """An engine as its tick box names it: its short name and what kind of reading it gives, said once, and * for
-    an AI model that needs a lot of the computer (HEAVY_NOTE).
+    the AI model, which needs a lot of the computer (HEAVY_NOTE).
 
-    >>> _tick_label("tesseract"), _tick_label("windows-ocr"), _tick_label("docling")
-    ('Tesseract (OCR)', 'Windows OCR', 'Docling (layout) *')
+    >>> _tick_label("tesseract"), _tick_label("windows-ocr"), _tick_label("paddleocr-vl")
+    ('Tesseract (OCR)', 'Windows OCR', 'PaddleOCR-VL *')
     """
     engine = ENGINES[name]
     short = SHORT.get(name, engine.title)
-    kind = "layout" if name == "docling" else KIND_WORDS.get(engine.kind, engine.kind)
+    kind = KIND_WORDS.get(engine.kind, engine.kind)
     return (short if kind.lower() in short.lower() else f"{short} ({kind})") + (" *" if engine.heavy else "")
 
 
 def _ai_models_on() -> str:
-    """Where the AI models read here, for the engines page: the NVIDIA card (and its memory free now) or the
+    """Where the AI model reads here, for the engines page: the NVIDIA card (and its memory free now) or the
     processor, and why (gpu.py)."""
     from . import gpu
     from .engines import HOME
@@ -367,8 +362,6 @@ def _version(name: str, said: str) -> str:
 
     if name == "windows-ocr":
         return "built in"
-    if name == "florence":
-        return "base"
     found = re.search(r"\d+(?:\.\d+){0,2}", said)
     return found.group(0) if found else said[:16]
 
@@ -496,7 +489,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--pages", default="", help='pages, like "1-3,7" (default all)')
     p.add_argument("--engines", default="", help="only these engines, separated by commas")
     p.add_argument("--ai", action="store_true",
-                   help="also the AI models (EasyOCR, Docling, Florence-2): slower, they take every core")
+                   help="also the AI model (PaddleOCR-VL): on the NVIDIA card when it has room, else every core")
     p.add_argument("--fast", action="store_true", help="don't OCR pages with a clean text layer")
     p.add_argument("--no-marks", action="store_true", help="leave the [?n] marks out of the Markdown")
     p.add_argument("--again", action="store_true", help="read again, not from the cache")
@@ -513,12 +506,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("folder")
     p.add_argument("--out", help="where the readings go (default: Bench readings beside the default output)")
     p.add_argument("--verbose", action="store_true", help="also list the wrong words that weren't marked")
-    # granite-docling isn't in a reading unless it's named, so scoring it needs this (a list with it and the others).
+    # RapidOCR medium isn't in a reading unless it's named, so scoring it needs this (a list with it and the others).
     p.add_argument("--engines", default="", help="only these engines, separated by commas (default as `read`)")
-    p.add_argument("--ai", action="store_true", help="also the AI models, as `read --ai`")
+    p.add_argument("--ai", action="store_true", help="also the AI model, as `read --ai`")
     p.set_defaults(run=cmd_bench)
     p = sub.add_parser("install", help="list the engine parts that are missing; --yes installs them")
-    p.add_argument("--yes", action="store_true", help="download and install them (about 6 GB when all are missing)")
+    p.add_argument("--yes", action="store_true", help="download and install them (about 4 GB when all are missing)")
     p.add_argument("--updates", action="store_true",
                    help="also say which installed engines have a newer version (only asks; downloads nothing)")
     p.add_argument("--to", metavar="FOLDER",

@@ -24,13 +24,13 @@ where the pivot's word was: in a table cell, a heading, a paragraph. Words the p
 right after the pivot word before them.
 
 **Tables** come from the table finders (engines.STRUCTURE_TABLES): pdfplumber's and PyMuPDF's with their words,
-Camelot and Tabula on text pages, img2table and Docling on scans. Grids that cover the same place (overlapping by
+Camelot and Tabula on text pages, img2table on scans. Grids that cover the same place (overlapping by
 half) are one table, kept when at least half the finders that looked saw it; its grid is the first finder's in that
 order, and when the finders that looked disagree on its number of rows and columns, or some saw no table there, the
 table is marked and the review says what each saw. The words in its cells are still voted on, word by word, like any
 other; on a scan each table is voted on by itself, its words row by row (_scanned_tables).
 
-**Pictures** are described by their size, caption, the text in them, and a describe engine's sentence (Florence-2).
+**Pictures** are described by their size, caption, the text in them, and a describe engine's sentence when one ran.
 
 **Turned text** (a note up the margin, a sideways title) is read by itself, after the page's body: a word whose box is
 far taller than wide is taken out of the lines (it would join every line beside it) and voted on as a region of its
@@ -90,7 +90,7 @@ class Element:
     rows: list[list[list[Token]]] = field(default_factory=list)
     caption: list[Token] = field(default_factory=list)
     box: Box | None = None
-    description: str = ""              # a picture's, written by a describe engine (Florence-2)
+    description: str = ""              # a picture's, written by a describe engine (none now)
     block: int = 0                     # which block of the page it's in (the reading order: block, then top)
     flag: int | None = None            # a table whose finders disagreed: its review entry
 
@@ -1009,8 +1009,8 @@ def _shape(table: TableGrid) -> str:
 def page_tables(readings: dict[str, PageReading], info: PageInfo,
                 flags: list[Flag]) -> list[tuple[TableGrid, int | None]]:
     """The page's tables, each with the number of its review entry when its finders disagreed (see the module's
-    description). A finder looked at this page when it ran on it and finds tables on its kind of page (img2table and
-    Docling on scans, the others on text and mixed pages). A table at least half of them saw is kept."""
+    description). A finder looked at this page when it ran on it and finds tables on its kind of page (img2table on
+    scans, the others on text and mixed pages). A table at least half of them saw is kept."""
     finders = SCAN_TABLES if info.kind == "scan" else TEXT_TABLES
     looked = [e for e in STRUCTURE_TABLES if e in readings and e in finders]
     clusters: list[list[tuple[str, TableGrid]]] = []
@@ -1042,8 +1042,8 @@ def page_tables(readings: dict[str, PageReading], info: PageInfo,
 
 
 def _describe(readings: dict[str, PageReading], box: Box) -> str:
-    """What the engines say about the picture in `box`: a describe engine's sentence first (Florence-2), then any
-    other engine's note (Docling's kind of picture), joined; "" when none said anything."""
+    """What the engines say about the picture in `box`: a describe engine's sentence first, then any other engine's
+    note about it, joined; "" when none said anything (no engine describes pictures now: Florence-2 was removed)."""
     said = []
     for engine, reading in sorted(readings.items(), key=lambda er: ENGINES.get(er[0]) is None or
                                   ENGINES[er[0]].kind != "describe"):

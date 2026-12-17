@@ -218,6 +218,10 @@ the PDFs a person picks.
 
 ## Results
 
+**Decision, 2026-12-17:** after the bench below, the user had EasyOCR, Docling, granite-docling and Florence-2 removed.
+PaddleOCR-VL is the one AI model (`read --ai`); the PaddleOCR family's RapidOCR (small) and RapidOCR medium stay. The
+rest of this file is the record of how it got there.
+
 **2026-12-17, the AI models on the video card** (8 GB NVIDIA RTX A1000, PyTorch 2.16 for CUDA 13.4; made-up bench
 pages; each model's loading counted in; Civil 3D closed, about 6.5 GB of the card free):
 

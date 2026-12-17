@@ -39,23 +39,20 @@ class InstallTest(unittest.TestCase):
         import types
         from unittest import mock
 
-        from pdf_crosscheck.engines import docling_engines, more_ocr, torch_engines
+        from pdf_crosscheck.engines import more_ocr, vl_engines
 
-        fakes = {"easyocr": types.SimpleNamespace(__version__="1"), "transformers": types.SimpleNamespace(__version__="1"),
-                 "docling": types.ModuleType("docling"), "onnxtr": types.SimpleNamespace(__version__="1")}
+        fakes = {"transformers": types.SimpleNamespace(__version__="5.27.1"),
+                 "onnxtr": types.SimpleNamespace(__version__="1")}
         with tempfile.TemporaryDirectory() as empty, mock.patch.dict(sys.modules, fakes), \
-                mock.patch.object(torch_engines, "EASYOCR_MODELS", Path(empty) / "easyocr"), \
-                mock.patch.object(torch_engines, "FLORENCE_MODELS", Path(empty) / "florence"), \
-                mock.patch.object(docling_engines, "MODELS", Path(empty) / "docling"), \
+                mock.patch.object(vl_engines, "VL_MODELS", Path(empty) / "paddleocr-vl"), \
                 mock.patch.object(more_ocr, "ONNXTR_MODELS", Path(empty) / "onnxtr"), \
                 mock.patch.object(more_ocr, "RAPIDOCR_MODELS", Path(empty) / "rapidocr"):
-            for check in (torch_engines.available_easyocr, torch_engines.available_florence,
-                          docling_engines.available_docling, more_ocr.available_onnxtr,
+            for check in (vl_engines.available_paddleocr_vl, more_ocr.available_onnxtr,
                           more_ocr.available_rapidocr_medium):
                 ok, said = check()
                 self.assertFalse(ok, check.__name__)
                 self.assertIn("Install PDF engines", said, check.__name__)
-            self.assertFalse(torch_engines.models_here() or docling_engines.models_here() or more_ocr.models_here())
+            self.assertFalse(vl_engines.models_here() or more_ocr.models_here())
 
     def test_a_scan_without_an_ocr_engine_is_refused(self):
         """Plug-in set up, its engines not installed: a scanned page can't be read, so the reading stops with an error
@@ -167,10 +164,9 @@ class InstallTest(unittest.TestCase):
             engines._checked.update(saved)
 
     def test_models_stay_in_the_engines_folder(self):
-        from pdf_crosscheck.engines import HOME, docling_engines, more_ocr, torch_engines
+        from pdf_crosscheck.engines import HOME, more_ocr, vl_engines
 
-        for folder in (docling_engines.MODELS, more_ocr.ONNXTR_MODELS, more_ocr.RAPIDOCR_MODELS,
-                       torch_engines.EASYOCR_MODELS, torch_engines.FLORENCE_MODELS):
+        for folder in (more_ocr.ONNXTR_MODELS, more_ocr.RAPIDOCR_MODELS, vl_engines.VL_MODELS):
             self.assertEqual(folder.parent, HOME / "models", folder)
 
     def test_paddles_medium_models_are_an_engine_asked_for(self):
@@ -419,8 +415,9 @@ class InstallTest(unittest.TestCase):
             cli.main(["engines"])
         text = said.getvalue()
         for heading in ("This computer", "Ready", "READ THE TEXT A PDF ALREADY HAS", "READ THE PAGE AS A PICTURE (OCR)",
-                        "FIND TABLES", "PICTURES AND LAYOUT"):
+                        "FIND TABLES", "AI model on"):
             self.assertIn(heading, text)
+        self.assertNotIn("PICTURES AND LAYOUT", text, "no engine describes pictures any more: no empty section")
         self.assertTrue(all(len(line) <= 100 for line in text.splitlines()), "it fits the window's results box")
 
 

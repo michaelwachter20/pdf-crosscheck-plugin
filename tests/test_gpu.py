@@ -102,11 +102,13 @@ class RegistryTest(unittest.TestCase):
             else:
                 self.assertEqual(engine.gpu_gb, 0, engine.name)
 
-    def test_paddleocr_vl_only_when_named(self):
+    def test_paddleocr_vl_is_the_ai_model(self):
+        """PaddleOCR-VL is the AI model: never in a plain reading, in one with --ai (the four other AI models were
+        removed)."""
         vl = engines.ENGINES["paddleocr-vl"]
-        self.assertEqual((vl.kind, vl.family, vl.heavy, vl.on_by_default, vl.python), ("ocr", "paddleocr-vl", True, False,
-                                                                                       ".venv-torch"))
-        self.assertNotIn("paddleocr-vl", engines.DEFAULT + engines.AI_MODELS)
+        self.assertEqual((vl.kind, vl.family, vl.heavy, vl.python), ("ocr", "paddleocr-vl", True, ".venv-torch"))
+        self.assertNotIn("paddleocr-vl", engines.DEFAULT)
+        self.assertEqual(engines.AI_MODELS, ("paddleocr-vl",))
         self.assertEqual(vl_engines.VL_MODELS.parent, engines.HOME / "models")
         self.assertIn(("vl_engines", ".venv-torch", "PaddleOCR-VL"), install.MODEL_MODULES)
 
