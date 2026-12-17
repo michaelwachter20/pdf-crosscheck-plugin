@@ -1,0 +1,112 @@
+"""PaddleOCR-VL 1.8 (PaddlePaddle; weights Apache-2.0) in the engines' PyTorch Python, through transformers' own
+classes (no code is downloaded with the model, only its weights and settings).
+
+A 0.9-billion-parameter document model: it reads the page picture whole and writes its text out, line by line, with
+headings, lists, signs (≥, ±) and formulas, in its own family. Its words carry no boxes (they're compared in its own
+reading order, as Docling's are: align.py). Slow on a processor: 8.4 minutes for one page on the 24-core PC (measured),
+so it's used only when it's named; on an NVIDIA video card (gpu.py) it runs in bfloat16 and much faster.
+
+Its model goes into the engines folder's `models\\paddleocr-vl` as plain files (about 1.9 GB), downloaded by the
+installer's "AI models" part (fetch_models); a reading never downloads it.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+from ..model import PageReading, Word
+from . import MODELS as ENGINE_MODELS
+from . import render
+from .where import device
+
+VL = "PaddlePaddle/PaddleOCR-VL-1.8"
+VL_MODELS = ENGINE_MODELS / "paddleocr-vl"
+VL_FILES = ["*.json", "*.safetensors", "*.model", "*.txt", "*.jinja"]
+_DONE = ".downloaded"
+PROMPT = "OCR:"                 # the model card's task for reading the text
+MAX_TOKENS = 4096               # a dense page is 1,500 or more; the card's 512 cut a whole page short
+NOT_DOWNLOADED = "its model isn't downloaded yet: Install PDF engines (the AI models part)"
+
+# The model writes signs as LaTeX ("tolerance \(\pm 0.02\) ft"): the common ones as the characters a page shows.
+LATEX = {r"\pm": "±", r"\geq": "≥", r"\ge": "≥", r"\leq": "≤", r"\le": "≤", r"\times": "×", r"\cdot": "·",
+         r"\circ": "°", r"\%": "%", r"\approx": "≈", r"\neq": "≠", r"\deg": "°"}
+
+
+def models_here() -> bool:
+    """PaddleOCR-VL's weights are in the engines' models folder (what the installer looks for)."""
+    return (VL_MODELS / _DONE).is_file()
+
+
+def fetch_models() -> None:
+    """Download PaddleOCR-VL into VL_MODELS; the `_DONE` mark is written last, so a download cut off half way is
+    finished next time rather than used. Run by the installer, in this Python (.venv-torch)."""
+    if not models_here():
+        from huggingface_hub import snapshot_download
+
+        snapshot_download(VL, local_dir=str(VL_MODELS), allow_patterns=VL_FILES)
+        (VL_MODELS / _DONE).write_text("downloaded\n", encoding="utf-8")
+
+
+def available_paddleocr_vl() -> tuple[bool, str]:
+    """Ready only with its weights downloaded, and a transformers that knows the model (5 or newer)."""
+    import transformers
+
+    if int(transformers.__version__.split(".")[0]) < 5:
+        return False, f"it needs transformers 5 (this is {transformers.__version__}): Install PDF engines again"
+    if not models_here():
+        return False, NOT_DOWNLOADED
+    return True, f"PaddleOCR-VL-1.8 (transformers {transformers.__version__})"
+
+
+def plain(text: str) -> str:
+    """The model's text with its LaTeX signs as characters and its math brackets gone, Markdown marks left out.
+
+    >>> plain(r"• Slope ≤ 5.0%; tolerance \\(\\pm 0.02\\) ft on inverts.")
+    '• Slope ≤ 5.0%; tolerance ± 0.02 ft on inverts.'
+    >>> plain("## 2. Criteria"), plain(r"$12+50$ to $\\geq 3$")
+    ('2. Criteria', '12+50 to ≥ 3')
+    """
+    text = re.sub(r"\\[()\[\]]", "", text)
+    for latex, sign in sorted(LATEX.items(), key=lambda kv: -len(kv[0])):
+        text = re.sub(re.escape(latex) + r"(?![A-Za-z])", sign, text)
+    text = text.replace("$", "").replace("^{°}", "°").replace("^°", "°")
+    text = re.sub(r"^\s*#{1,6}\s+", "", text, flags=re.M)
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def _model():
+    import torch
+    from transformers import AutoModelForImageTextToText, AutoProcessor
+
+    torch.set_num_threads(max(1, int(os.environ.get("PDF_CROSSCHECK_THREADS", "1") or 1)))
+    where = device()
+    # On the card in bfloat16, as the model card runs it (half the memory); on the processor in float32.
+    dtype = torch.bfloat16 if where == "cuda" and torch.cuda.is_bf16_supported() else torch.float32
+    model = AutoModelForImageTextToText.from_pretrained(str(VL_MODELS), dtype=dtype).to(where).eval()
+    return AutoProcessor.from_pretrained(str(VL_MODELS)), model
+
+
+def read_paddleocr_vl(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
+    """Each page's text as the model writes it, a line of words per line, in its own reading order."""
+    import torch
+    from PIL import Image
+
+    processor, model = _model()
+    sizes = {i.page: (i.width, i.height) for i in infos}
+    found = []
+    for number in pages:
+        with Image.open(render.page_image(pdf, number, work)) as picture:
+            image = picture.convert("RGB")
+        messages = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": PROMPT}]}]
+        inputs = processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=True, return_dict=True,
+                                               return_tensors="pt").to(model.device)
+        with torch.inference_mode():
+            outputs = model.generate(**inputs, max_new_tokens=MAX_TOKENS)
+        text = processor.decode(outputs[0, inputs["input_ids"].shape[-1]:], skip_special_tokens=True)
+        words = []
+        for line_no, line in enumerate((l for l in plain(text).splitlines() if l.strip()), start=1):
+            words += [Word(w, line=line_no) for w in line.split()]
+        found.append(PageReading(number, *sizes[number], words))
+    return found

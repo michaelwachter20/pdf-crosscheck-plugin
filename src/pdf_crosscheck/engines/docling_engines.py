@@ -1,4 +1,5 @@
-"""Docling (IBM, MIT) in the engines' PyTorch Python, CPU only:
+"""Docling (IBM, MIT) in the engines' PyTorch Python, on the NVIDIA video card when runner.py chose it (gpu.py), else
+on the processor (never Docling's own "auto", which takes the card whether or not it has room):
 
 - **docling**: its standard pipeline. The text layer read by its own parser (docling-parse: a family of its own), a
   layout model that finds headings, paragraphs, tables and pictures in reading order, and TableFormer for each
@@ -26,6 +27,7 @@ from pathlib import Path
 
 from ..model import PageReading, TableGrid, Word
 from . import MODELS as ENGINE_MODELS
+from .where import device
 
 
 MODELS = ENGINE_MODELS / "docling"
@@ -187,7 +189,7 @@ def read_docling(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRea
             options.do_ocr = ocr
             options.do_table_structure = True
             options.do_picture_classification = True
-            options.accelerator_options = AcceleratorOptions(num_threads=_threads(), device="cpu")
+            options.accelerator_options = AcceleratorOptions(num_threads=_threads(), device=device())
             converters[ocr] = DocumentConverter(
                 format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
         return converters[ocr]
@@ -235,7 +237,12 @@ def read_granite_docling(pdf: Path, pages: list[int], work: Path, infos) -> list
     sizes = {i.page: (i.width, i.height) for i in infos}
     spec = vlm_model_specs.GRANITEDOCLING_TRANSFORMERS
     spec = spec.model_copy(update={"extra_generation_config": {**spec.extra_generation_config, **GRANITE_GENERATION}})
+    from docling.datamodel.accelerator_options import AcceleratorOptions
+
     options = VlmPipelineOptions(vlm_options=spec, artifacts_path=str(_models(**GRANITE)))
+    # Docling's own default is "auto", which takes a video card whenever PyTorch sees one, full or not: runner.py
+    # decides instead (gpu.py), and the processor is used unless it chose the card.
+    options.accelerator_options = AcceleratorOptions(num_threads=_threads(), device=device())
     converter = DocumentConverter(format_options={
         InputFormat.PDF: PdfFormatOption(pipeline_cls=VlmPipeline, pipeline_options=options)})
     found = []

@@ -4,14 +4,15 @@ put it here. `python -m pdf_crosscheck install` lists what's missing; `install -
 
 Everything goes into the engines folder (places.py: the plug-in's own folder unless the person chose another with
 `install --to FOLDER`), never into the computer's Python or Program Files: the engines' two Pythons (.venv-engines,
-.venv-torch), `tools\\` for Poppler, a Java runtime and the Node engines, and `models\\` for the AI models (each
+.venv-torch: with an NVIDIA video card of 4 GB or more, PyTorch's CUDA build for it, gpu.py), `tools\\` for Poppler, a Java runtime and the Node engines, and `models\\` for the AI models (each
 engine module downloads its own: fetch_models). The two Pythons are built from a Python their packages are published
 for (places.engine_python: 3.12 when the computer's newest is 3.15), and one built from another version is made
 again. The one exception is Tesseract,
 which has a Windows installer of its own (it asks Windows for permission). PdfCraft comes with ArtCraft, which
 Project Analyzer's "What's installed" page sets up.
 
-Downloads come only from the projects' own places: pypi.org and download.pytorch.org (Python packages), the Eclipse
+Downloads come only from the projects' own places: pypi.org and download.pytorch.org (Python packages; PyTorch's
+NVIDIA build brings NVIDIA's CUDA libraries from pypi.nvidia.com), the Eclipse
 Temurin builds (Java, checked against its published SHA-256), Poppler for Windows' GitHub releases, npm, and the
 models' own places (Hugging Face; RapidOCR's medium models from modelscope.cn, checked against the SHA-256 RapidOCR
 lists). Certificates are checked against Windows' own list, never turned off (download.py). A zip is unpacked only
@@ -32,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import download
+from . import gpu
 from . import programs
 from . import places
 from .engines import ROOT, model_env
@@ -57,23 +59,61 @@ class Part:
 PARTS = (
     Part("python", "Light engines", "pypdf, PyMuPDF, OCRmyPDF, Windows OCR, docTR, RapidOCR, OpenDataLoader, Camelot, "
          "Tabula, img2table", 1400, "pypi.org, into the engines' own Python (.venv-engines)"),
-    Part("torch", "PyTorch engines", "EasyOCR, Florence-2, Docling, granite-docling", 2500,
-         "pypi.org and download.pytorch.org (CPU builds), into .venv-torch; their models are the AI models part"),
+    Part("torch", "PyTorch engines", "EasyOCR, Florence-2, Docling, granite-docling, PaddleOCR-VL", 2500,
+         "pypi.org and download.pytorch.org, into .venv-torch: PyTorch's NVIDIA (CUDA) build when there's an NVIDIA "
+         "video card of 4 GB or more, about 2.5 GB more, else its processor build; their models are the AI models "
+         "part"),
     Part("poppler", "Poppler", "pdftotext", 45, "Poppler for Windows (GitHub releases), into tools\\poppler"),
     Part("java", "Java runtime", "for OpenDataLoader and Tabula", 50, "Eclipse Temurin 21 JRE, into tools\\java"),
     Part("node", "Node engines", "LiteParse, pdf2md", 60, "npm, into tools\\node (needs Node.js on the computer)"),
     Part("tesseract", "Tesseract OCR", "Tesseract (and OCRmyPDF, img2table use it)", 80,
          "UB Mannheim's Windows installer, through winget"),
     # Last: it needs the two Pythons above. Without it the engines that need a model are left out of a reading.
-    Part("models", "AI models", "EasyOCR, docTR, Docling, Florence-2, granite-docling, PaddleOCR medium", 2350,
+    Part("models", "AI models", "EasyOCR, docTR, Docling, Florence-2, granite-docling, PaddleOCR medium, "
+         "PaddleOCR-VL", 4300,
          "Hugging Face, EasyOCR's and docTR's own releases and RapidOCR's (modelscope.cn), into models\\ (needs the "
          "light and PyTorch engines)"),
 )
 
 # The engine modules that download their own models (fetch_models) and say whether they're here (models_here), and
 # the Python each runs in.
-MODEL_MODULES = (("more_ocr", LIGHT, "docTR"), ("torch_engines", TORCH, "EasyOCR and Florence-2"),
-                 ("docling_engines", TORCH, "Docling and granite-docling"))
+MODEL_MODULES = (("more_ocr", LIGHT, "docTR and PaddleOCR's medium models"),
+                 ("torch_engines", TORCH, "EasyOCR and Florence-2"),
+                 ("docling_engines", TORCH, "Docling and granite-docling"), ("vl_engines", TORCH, "PaddleOCR-VL"))
+
+# PyTorch's NVIDIA builds, newest first, by the CUDA each needs the card's driver to run (gpu.driver_cuda). Not every
+# one has every PyTorch for every Python, so they're tried in turn.
+CUDA_INDEXES = (("13.4", "cu134"), ("13.2", "cu132"), ("13.0", "cu130"), ("12.8", "cu128"), ("12.6", "cu126"))
+
+
+def cuda_indexes(driver: str) -> list[str]:
+    """PyTorch's CUDA package indexes a driver that runs CUDA `driver` can use, newest first.
+
+    >>> cuda_indexes("13.2")
+    ['https://download.pytorch.org/whl/cu132', 'https://download.pytorch.org/whl/cu130', 'https://download.pytorch.org/whl/cu128', 'https://download.pytorch.org/whl/cu126']
+    >>> cuda_indexes("")
+    []
+    """
+    def number(version: str) -> tuple[int, ...]:
+        return tuple(int(p) for p in version.split(".") if p.isdigit())
+
+    if not driver:
+        return []
+    return [f"https://download.pytorch.org/whl/{tag}" for needs, tag in CUDA_INDEXES if number(needs) <= number(driver)]
+
+
+def wants_card() -> gpu.Card | None:
+    """The NVIDIA card PyTorch's CUDA build is for, when the AI models may use one (gpu.allowed) and there is one of
+    4 GB or more."""
+    return gpu.best() if gpu.allowed() else None
+
+
+def dist_version(venv: Path, name: str) -> str:
+    """An installed package's version in `venv`, from its dist-info folder's name, without starting that Python."""
+    site = venv / "Lib" / "site-packages"
+    for found in site.glob(f"{name}-*.dist-info") if site.is_dir() else ():
+        return found.name[len(name) + 1:-len(".dist-info")]
+    return ""
 
 
 def _python(folder: str) -> Path:
@@ -114,7 +154,12 @@ def is_here(part: Part) -> bool:
                                            "camelot", "tabula", "img2table", "opendataloader_pdf", "deskew",
                                            "cv2.ximgproc"])
     if part.key == "torch":
-        return _right_version(TORCH) and _imports(_python(TORCH), ["torch", "easyocr", "transformers", "docling"])
+        venv = places.engines_home() / TORCH
+        # transformers 5 (PaddleOCR-VL needs it); and with an NVIDIA card, PyTorch's build for it.
+        major = dist_version(venv, "transformers").split(".")[0]
+        new_enough = major.isdigit() and int(major) >= 5
+        return (_right_version(TORCH) and new_enough and (not wants_card() or bool(gpu.torch_build(venv)))
+                and _imports(_python(TORCH), ["torch", "easyocr", "transformers", "docling"]))
     if part.key == "poppler":
         return programs.find("pdftotext") is not None
     if part.key == "java":
@@ -203,6 +248,26 @@ def _make_python(folder: str, say) -> Path:
     return _python(folder)
 
 
+def _card_torch(python: Path, card: gpu.Card, say) -> None:
+    """Put PyTorch's build for the NVIDIA card in place of the processor build: torch and torchvision from the newest
+    of PyTorch's CUDA indexes the card's driver runs that has them for this Python (its index alone, so pypi.org's
+    processor build can't win on a newer version number). The other packages stay as they are."""
+    say(f"    {card.name} ({card.total_gb} GB, its driver runs CUDA {card.cuda or '?'}): PyTorch's build for it")
+    tried = []
+    for index in cuda_indexes(card.cuda):
+        try:
+            _run([str(python), "-m", "pip", "install", "--progress-bar", "off", "--disable-pip-version-check",
+                  "--upgrade", "torch", "torchvision", "--index-url", index], say)
+        except RuntimeError as error:
+            tried.append(f"{index.rsplit('/', 1)[-1]}: {error}")
+            continue
+        if gpu.torch_build(places.engines_home() / TORCH):
+            return
+    raise RuntimeError("no PyTorch build for this card's driver could be installed ("
+                       + ("; ".join(tried) or "its driver doesn't say which CUDA it runs") + "); the AI models still "
+                       "run on the processor. Updating NVIDIA's driver may help, or set PDF_CROSSCHECK_DEVICE=cpu")
+
+
 def _get(url: str) -> bytes:
     """A download, its certificate checked against Windows' own list (download.py)."""
     return download.get(url)
@@ -238,9 +303,13 @@ def install(part: Part, say=print) -> None:
         _run([str(python), "-m", "pip", "install", "--progress-bar", "off", "--disable-pip-version-check",
               "--force-reinstall", "--no-deps", opencv_requirement()], say)
     elif part.key == "torch":
-        _run([str(_make_python(TORCH, say)), "-m", "pip", "install", "--progress-bar", "off",
+        python = _make_python(TORCH, say)
+        _run([str(python), "-m", "pip", "install", "--progress-bar", "off",
               "--disable-pip-version-check", "--index-url", TORCH_INDEX, "--extra-index-url", "https://pypi.org/simple",
               "-r", str(ROOT / "requirements" / "torch.txt")], say)
+        card = wants_card()
+        if card and not gpu.torch_build(places.engines_home() / TORCH):
+            _card_torch(python, card, say)
     elif part.key == "poppler":
         release = json.loads(_get(POPPLER_API))
         asset = next(a for a in release["assets"] if a["name"].lower().endswith(".zip"))

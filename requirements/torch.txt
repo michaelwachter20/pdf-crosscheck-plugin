@@ -1,6 +1,8 @@
 # The engines that need PyTorch, in a Python of their own (.venv-torch), so PyTorch's size and its pinned packages
-# never touch the light engines. CPU builds only (no graphics card needed): install with
+# never touch the light engines. Installed with the processor build:
 #   --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+# then, with an NVIDIA video card of 4 GB or more, torch and torchvision again from PyTorch's CUDA index for its
+# driver (install.py, _card_torch), so the AI models can read on the card.
 torch>=2.4,<3
 torchvision>=0.19,<1
 easyocr>=1.7,<2

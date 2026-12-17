@@ -2,6 +2,21 @@
 
 ## v0.2.0 (unreleased)
 
+- **The AI models read on an NVIDIA video card.** Every engine ran on the processor: PyTorch was its processor
+  build, Docling was told "cpu", EasyOCR `gpu=False`. With an NVIDIA card of 4 GB or more, Install PDF engines now
+  puts in PyTorch's CUDA build for the card's driver (trying PyTorch's CUDA indexes newest first, from its own index
+  alone), and EasyOCR, Docling, granite-docling, Florence-2 and PaddleOCR-VL read on the card. The card is shared
+  (Civil 3D can hold most of it), so its free memory is read as each one starts (`gpu.py`, `nvidia-smi`): it goes on
+  the card only when what it needs is free there with room to spare, else on the processor as before, and the
+  reading says which. The plan's estimate uses the card's speed (an estimate until measured). The engines page says
+  where the AI models will read. `PDF_CROSSCHECK_DEVICE=cpu` keeps them on the processor.
+- **PaddleOCR-VL, an engine to name.** PaddleOCR's 0.9-billion-parameter document model (PaddleOCR-VL-1.8,
+  Apache-2.0, about 1.9 GB), through transformers in the PyTorch engines' Python, a family of its own, used only
+  when named. It reads the page picture whole; its LaTeX signs are written as the characters (`\pm` as ±). On one
+  made-up scanned page it read as many words right as RapidOCR, but took 8.4 minutes on the 24-core processor.
+  Install PDF engines fetches it with the AI models, into `models\paddleocr-vl`. The PyTorch engines' Python now
+  needs transformers 5 (as requirements/torch.txt already said); one with 4 is installed again.
+
 - **RapidOCR medium, an engine to tick for a hard scan.** PaddleOCR's PP-OCRv6 medium models (about 140 MB),
   through RapidOCR, in RapidOCR's family (one vote with it), used only when ticked or named. On the made-up scans it
   read 1 to 3 points more of the right words than the small models on 8 of 9 and got about half as many words wrong,

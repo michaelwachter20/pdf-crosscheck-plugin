@@ -8,6 +8,9 @@ renders the OCR engines share, and each engine's reading. The original PDF is op
 A `split` engine (one page at a time, single-threaded: Tesseract, Windows OCR) can be given several processes: the
 pages are dealt out between them and the readings put back together in page order. plan.py decides how many.
 
+An AI model reads on the NVIDIA video card when it fits there as it starts (gpu.choose_device: the engines' PyTorch
+is the card's build, and the memory it needs is free on the card); its worker is told with PDF_CROSSCHECK_DEVICE.
+
 The cache key is the PDF's SHA-256, the engine and its version, the fingerprint of the code that turns its output into
 words (its module and model.py), and the pages: a new version of an engine, or a fix to how its output is read, reads
 again.
@@ -25,8 +28,10 @@ import tempfile
 import threading
 from pathlib import Path
 
-from . import machine, pdfinfo
-from .engines import ROOT, Engine, model_env
+import sys
+
+from . import gpu, machine, pdfinfo
+from .engines import HOME, ROOT, Engine, model_env
 from .places import LIGHT, python_in
 from .limits import MemoryCap
 from .model import LASTING, EngineResult, PageReading
@@ -155,7 +160,9 @@ def patience() -> float:
 def time_allowed(engine: Engine, pages: int) -> float:
     """How long one worker process may take for `pages` pages before it's stopped: four times its speed (times
     patience()), with time to start. An AI model takes minutes to load its models before its first page, so a short
-    reading (Docling: 4 pages, 8 seconds each) mustn't be stopped while it's still loading.
+    reading (Docling: 4 pages, 8 seconds each) mustn't be stopped while it's still loading. On the video card it's
+    given its processor time all the same: the card's speed is an estimate until measured, and a card another program
+    is busy with is slower.
 
     >>> time_allowed(Engine("x", "x", "x", "text", "m", seconds_per_page=0.3), 10)
     132.0
@@ -165,13 +172,18 @@ def time_allowed(engine: Engine, pages: int) -> float:
     return START_SECONDS + (LOAD_SECONDS if engine.heavy else 0) + engine.seconds_per_page * pages * 4 * patience()
 
 
+# Where each AI model read last ("on NVIDIA RTX A1000" / "on the processor: ..."), for the plan's line as it ends.
+DEVICES: dict[str, str] = {}
+
+
 def _one_process(engine: Engine, work: Path, copy: Path, pages: list[int], cap: float, threads: int,
-                 part: str) -> EngineResult:
-    """One worker process for `pages`; never raises."""
+                 part: str, device: str = "cpu") -> EngineResult:
+    """One worker process for `pages`; never raises. `device` "cuda": an AI model reads on the video card."""
     out = work / f"reading-{engine.name}{part}.json"
     out.unlink(missing_ok=True)
     timeout = time_allowed(engine, len(pages))
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PDF_CROSSCHECK_THREADS": str(threads),
+           "PDF_CROSSCHECK_DEVICE": device,
            "PDF_CROSSCHECK_CAP_GB": str(round(cap, 2)),     # an engine may size its own work to it (EasyOCR)
            # The maths libraries set aside working memory for every thread they start: they get the engine's count.
            **{name: str(threads) for name in ("OMP_THREAD_LIMIT", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
@@ -295,8 +307,13 @@ def run_engine(engine: Engine, work: Path, copy: Path, digest: str, pages: list[
         return EngineResult(engine.name, version, problem=f"the pages couldn't be drawn for OCR: {error}"[:300])
     processes = max(1, min(processes, len(pages))) if engine.split else 1
     cap = cap_gb or cap_for(engine, free)
+    # An AI model goes on the video card when it fits there now (gpu.py); the card's free memory is read as it starts,
+    # since another program may have taken it since the plan was made.
+    device, where = gpu.choose_device(engine.gpu_gb, HOME / engine.python if engine.python else Path(sys.prefix))
+    if engine.gpu_gb:
+        DEVICES[engine.name] = where if device == "cuda" else f"on the processor: {where}"
     if processes == 1:
-        result = _one_process(engine, work, copy, pages, cap, threads, "")
+        result = _one_process(engine, work, copy, pages, cap, threads, "", device)
     else:
         chunks = [pages[i::processes] for i in range(processes)]
         parts: list[EngineResult | None] = [None] * processes

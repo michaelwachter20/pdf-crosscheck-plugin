@@ -15,7 +15,8 @@ output folder (default Documents\\PDF Crosscheck); a second PDF of the same name
 may not be a PDF's own folder or inside it: a PDF in a job folder leaves that folder untouched. One PDF that can't be
 read doesn't stop the others. Without `--engines` it uses every engine but the AI models (EasyOCR, Docling,
 Florence-2: each takes every core and gigabytes of memory while it reads), which come in only with `--ai`, and
-granite-docling, minutes a page on a CPU, used only when named. `--fast` doesn't OCR pages that have a clean text
+granite-docling, PaddleOCR-VL and RapidOCR medium, used only when named (the first two take minutes a page on a
+processor; on an NVIDIA video card the AI models read there when they fit: gpu.py). `--fast` doesn't OCR pages that have a clean text
 layer (OCR still reads scans and pictures). `--pages` applies to every PDF given. Before reading each PDF it says the
 plan (plan.py): which engines, how many at once on this computer, about how long; `--plan` stops there.
 
@@ -227,6 +228,7 @@ ABOUT = {
     "windows-ocr": "OCR built into Windows", "onnxtr": "OCR, neural (docTR)", "rapidocr": "OCR, PaddleOCR's models",
     "rapidocr-medium": "OCR, PaddleOCR's larger models (slower)", "easyocr": "OCR, neural (PyTorch)",
     "granite-docling": "reads whole pages (a small document model)",
+    "paddleocr-vl": "reads whole pages (PaddleOCR's document model)",
     "camelot": "ruled tables", "tabula": "tables (Java)", "img2table": "tables in scans",
     "florence": "describes each picture in a sentence",
 }
@@ -236,7 +238,8 @@ KIND_WORDS = {"text": "text", "ocr": "OCR", "table": "tables", "describe": "pict
 SHORT = {"pypdfium2": "PDFium", "pymupdf": "PyMuPDF", "poppler": "Poppler", "pdfcraft": "PdfCraft",
          "pdf2md": "pdf2md", "opendataloader": "OpenDataLoader", "docling": "Docling", "tesseract": "Tesseract",
          "ocrmypdf": "OCRmyPDF", "pdfcraft-ocr": "PdfCraft OCR", "onnxtr": "docTR", "rapidocr": "RapidOCR",
-         "rapidocr-medium": "RapidOCR medium", "granite-docling": "granite-docling", "camelot": "Camelot",
+         "rapidocr-medium": "RapidOCR medium", "granite-docling": "granite-docling", "paddleocr-vl": "PaddleOCR-VL",
+         "camelot": "Camelot",
          "img2table": "img2table",
          "florence": "Florence-2", "pdfminer": "pdfminer.six"}
 SECTIONS = (("READ THE TEXT A PDF ALREADY HAS", "text"), ("READ THE PAGE AS A PICTURE (OCR)", "ocr"),
@@ -286,6 +289,7 @@ def cmd_engines(args) -> int:
     print(f"  Video card{'s' if len(cards) > 1 else ' '}     {cards[0]}")
     for card in cards[1:]:
         print(f"                  {card}")
+    print(f"  AI models on    {_ai_models_on()}")
     print(f"  Ready           {ready} of {len(rows)} engines")
     waiting = [SHORT.get(e.name, e.title) for e, s, _v in rows if s in ("too big here", "waits for memory")]
     if waiting:
@@ -338,6 +342,23 @@ def _tick_label(name: str) -> str:
     short = SHORT.get(name, engine.title)
     kind = "layout" if name == "docling" else KIND_WORDS.get(engine.kind, engine.kind)
     return (short if kind.lower() in short.lower() else f"{short} ({kind})") + (" *" if engine.heavy else "")
+
+
+def _ai_models_on() -> str:
+    """Where the AI models read here, for the engines page: the NVIDIA card (and its memory free now) or the
+    processor, and why (gpu.py)."""
+    from . import gpu
+    from .engines import HOME
+    from .places import TORCH
+
+    card = gpu.best()
+    if not gpu.allowed():
+        return f"the processor ({gpu.SETTING}=cpu)"
+    if not card:
+        return "the processor (no NVIDIA video card with 4 GB or more)"
+    if not gpu.torch_build(HOME / TORCH):
+        return f"the processor, until Install PDF engines adds PyTorch's build for {card.name[:30]}"
+    return f"{card.name[:30]} when it has room ({card.free_gb} of {card.total_gb} GB free now), else the processor"
 
 
 def _version(name: str, said: str) -> str:

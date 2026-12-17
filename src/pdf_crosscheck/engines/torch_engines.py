@@ -1,4 +1,5 @@
-"""The engines that need PyTorch, run in the engines' second Python (.venv-torch), CPU only:
+"""The engines that need PyTorch, run in the engines' second Python (.venv-torch), on the NVIDIA video card when
+runner.py chose it for them (where.device(); gpu.py), else on the processor:
 
 - **EasyOCR**: a detection model (CRAFT) and a recognition model, its own family. Lines, split into words.
 - **Florence-2** (base, 0.23 billion parameters; MIT): writes a sentence describing each picture on a page. It runs
@@ -20,6 +21,7 @@ from pathlib import Path
 from ..model import PageReading, words_from_line
 from . import MODELS as ENGINE_MODELS
 from . import render
+from .where import device
 
 FLORENCE = "florence-community/Florence-2-base"
 # EasyOCR's models and its (unused) custom-network folder: without both, it makes ~\.EasyOCR in the user's profile.
@@ -44,11 +46,11 @@ def fetch_models() -> None:
     _florence_folder()
 
 
-def _easyocr_reader():
-    """EasyOCR's reader, its models in EASYOCR_MODELS (downloaded the first time)."""
+def _easyocr_reader(on_card: bool = False):
+    """EasyOCR's reader, its models in EASYOCR_MODELS (downloaded the first time), on the video card or not."""
     import easyocr
 
-    return easyocr.Reader(["en"], gpu=False, verbose=False,
+    return easyocr.Reader(["en"], gpu=on_card, verbose=False,
                           model_storage_directory=str(EASYOCR_MODELS / "model"),
                           user_network_directory=str(EASYOCR_MODELS / "user_network"))
 
@@ -92,12 +94,14 @@ def read_easyocr(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRea
     import torch
 
     torch.set_num_threads(_threads())
-    reader = _easyocr_reader()
+    on_card = device() == "cuda"
+    reader = _easyocr_reader(on_card)
     # Its text detector works on the page scaled to `canvas` pixels on the long side; its first layer alone holds 64
     # copies of that picture as numbers (a 2560-pixel page: 1.3 GB in one block), so the page it reads is sized to
-    # the memory it may use: full 300 dpi with 6 GB or more, about 150 dpi with 3, about 115 dpi below that.
+    # the memory it may use: full 300 dpi with 6 GB or more, about 150 dpi with 3, about 115 dpi below that. On the
+    # video card that block is in the card's memory, which runner.py only chose with room for a 1600-pixel page.
     cap = float(os.environ.get("PDF_CROSSCHECK_CAP_GB", "0") or 0)
-    canvas = 2560 if cap >= 6 else 1600 if cap >= 3 else 1280
+    canvas = 1600 if on_card else 2560 if cap >= 6 else 1600 if cap >= 3 else 1280
     sizes = _sizes(infos)
     found = []
     for number in pages:
@@ -134,13 +138,13 @@ def _florence():
     folder = str(_florence_folder())
     processor = AutoProcessor.from_pretrained(folder)
     model = Florence2ForConditionalGeneration.from_pretrained(folder, dtype=torch.float32)
-    return processor, model.eval()
+    return processor, model.to(device()).eval()
 
 
 def describe(processor, model, image) -> str:
     import torch
 
-    inputs = processor(text=FLORENCE_TASK, images=image.convert("RGB"), return_tensors="pt")
+    inputs = processor(text=FLORENCE_TASK, images=image.convert("RGB"), return_tensors="pt").to(model.device)
     with torch.no_grad():
         ids = model.generate(input_ids=inputs["input_ids"], pixel_values=inputs["pixel_values"], max_new_tokens=120,
                              num_beams=3, do_sample=False)

@@ -17,6 +17,9 @@ start (and its cap, with room to grow, runner.py); `seconds_per_page` is its spe
 the time estimate; `heavy` engines run alone, light ones side by side; `split` engines read one page at a time
 single-threaded, so a long PDF is split between several of their processes, one per core that's free.
 
+**The video card.** The AI models (`gpu_gb` set) read on an NVIDIA card when the engines' PyTorch is its CUDA build
+and what they need is free on the card as they start (gpu.py); otherwise on the processor, as every other engine.
+
 **Pythons.** Most engines run in the light engines' Python (.venv-engines); the ones that need PyTorch in .venv-torch,
 so its size and pinned packages never touch the others. Both are in the engines folder (places.py), built with a
 Python their packages are published for. `python` names that folder ("" = the Python running this); until it's
@@ -74,6 +77,10 @@ class Engine:
     source: str = ""                            # where it comes from, for the "engines" list
     license: str = ""
     on_by_default: bool = True                  # used when no engines are named (an AI model only with `read --ai`)
+    # An AI model that can run on an NVIDIA card (gpu.py): the card memory it needs, and its seconds a page there (an
+    # estimate for the plan until measured; 0 = it never uses a card).
+    gpu_gb: float = 0.0
+    gpu_seconds_per_page: float = 0.0
 
     def function(self, prefix: str):
         return getattr(importlib.import_module(self.module), prefix + self.name.replace("-", "_"))
@@ -192,17 +199,25 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
     Engine("rapidocr-medium", "PaddleOCR medium models (RapidOCR)", "paddle", "ocr", "pdf_crosscheck.engines.more_ocr",
            OCR, min_free_gb=1.2, seconds_per_page=8, source=PY + "; PaddleOCR's PP-OCRv6 medium models",
            license="Apache-2.0", on_by_default=False),
+    # The AI models' gpu_seconds_per_page are estimates for an 8 GB workstation card until they're measured.
     Engine("easyocr", "EasyOCR", "easyocr", "ocr", "pdf_crosscheck.engines.torch_engines", OCR_LOOSE,
            min_free_gb=1.5, seconds_per_page=15, heavy=True, python=TORCH,
-           source=PY + " (PyTorch, CPU)", license="Apache-2.0"),
+           source=PY + " (PyTorch)", license="Apache-2.0", gpu_gb=1.5, gpu_seconds_per_page=3),
+    # PaddleOCR-VL: PaddleOCR's 0.9-billion-parameter document model reads the page picture whole, through
+    # transformers. 8.4 minutes a page on the 24-core PC's processor (501 s, measured): only when it's named.
+    Engine("paddleocr-vl", "PaddleOCR-VL 1.8 (0.9B document model)", "paddleocr-vl", "ocr",
+           "pdf_crosscheck.engines.vl_engines", OCR_LOOSE, min_free_gb=4.5, seconds_per_page=1000, heavy=True,
+           python=TORCH, source="transformers + weights PaddlePaddle/PaddleOCR-VL-1.8 (PyTorch)",
+           license="Apache-2.0", on_by_default=False, gpu_gb=3.0, gpu_seconds_per_page=60),
     # --- layout models (phase 2: they come in by themselves where there's memory for them) ------------------------
     Engine("docling", "Docling (layout, TableFormer)", "docling-parse", "text", "pdf_crosscheck.engines.docling_engines",
            TEXT, min_free_gb=2.5, seconds_per_page=8, heavy=True, python=TORCH,
-           source=PY + " (PyTorch, CPU); models from Hugging Face", license="MIT"),
+           source=PY + " (PyTorch); models from Hugging Face", license="MIT", gpu_gb=2.0, gpu_seconds_per_page=2),
     Engine("granite-docling", "granite-docling (258M document model)", "granite", "ocr",
            "pdf_crosscheck.engines.docling_engines", OCR_LOOSE, min_free_gb=4.0, seconds_per_page=300, heavy=True,
-           python=TORCH, source="Docling + weights ibm-granite/granite-docling-258M (PyTorch, CPU)",
-           license="Apache-2.0", on_by_default=False),   # minutes a page on a CPU: only when it's asked for
+           python=TORCH, source="Docling + weights ibm-granite/granite-docling-258M (PyTorch)",
+           license="Apache-2.0", on_by_default=False,    # minutes a page on a CPU: only when it's asked for
+           gpu_gb=2.5, gpu_seconds_per_page=30),
     # --- tables ---------------------------------------------------------------------------------------------------
     Engine("camelot", "Camelot (ruled tables)", "camelot", "table", "pdf_crosscheck.engines.tables",
            min_free_gb=0.5, seconds_per_page=1, source=PY, license="MIT"),
@@ -213,7 +228,8 @@ ENGINES: dict[str, Engine] = {e.name: e for e in (
     # --- pictures -------------------------------------------------------------------------------------------------
     Engine("florence", "Florence-2 (describes pictures)", "florence", "describe", "pdf_crosscheck.engines.torch_engines",
            min_free_gb=1.2, seconds_per_page=10, heavy=True, python=TORCH,
-           source="Weights florence-community/Florence-2-base from Hugging Face (PyTorch, CPU)", license="MIT"),
+           source="Weights florence-community/Florence-2-base from Hugging Face (PyTorch)", license="MIT",
+           gpu_gb=1.5, gpu_seconds_per_page=2),
 )}
 
 # The engines a reading uses when none are named: every one but the AI models (`heavy`: a PyTorch model takes every

@@ -13,6 +13,10 @@ core it can have, each with its own share of the pages. Engines that thread them
 many cores they may use. Free memory is looked at again before each start, so Project Analyzer reading a job at the
 same time is given room instead of crashing.
 
+**The video card.** An AI model reads on an NVIDIA card when the engines' PyTorch is the card's build and what it needs
+is free there (gpu.py): it still runs alone (it holds the card and a share of the processor), and its estimate is
+its card speed. runner.py looks at the card again as it starts and falls back to the processor when it's full.
+
 **The estimate** adds each engine's time (its seconds per page on the 7 GB reference laptop, for its pages, shared
 between its processes, and for threaded engines scaled to the cores) the way the run will lay them out: heavy ones
 one after another, light ones in as many lanes as fit. It's an estimate: a scan with small print takes longer.
@@ -25,8 +29,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import machine, runner
-from .engines import ENGINES, Engine
+from . import gpu, machine, runner
+from .engines import ENGINES, HOME, Engine
 from .model import EngineResult
 from .pdfinfo import PageInfo
 
@@ -44,6 +48,7 @@ class Step:
     threads: int = 1
     seconds: float = 0.0           # estimated
     memory_gb: float = 0.0
+    on_card: bool = False          # an AI model expected to read on the video card (runner.py decides as it starts)
 
 
 @dataclass
@@ -67,23 +72,34 @@ def fits(engine: Engine, here: machine.Machine) -> bool:
     return not (here.total_gb and engine.min_free_gb > here.total_gb - MARGIN_GB - 1.0)
 
 
-def per_page_here(engine: Engine, here: machine.Machine) -> float:
-    """Its seconds a page on this computer: the reference laptop's, faster with more cores for the engines that use
-    every core (a split engine's processes share the pages instead, in make)."""
+def on_card(engine: Engine, card: gpu.Card | None) -> bool:
+    """Whether an AI model would read on the video card now (gpu.choose_device with the card as read for the plan)."""
+    if not (engine.gpu_gb and card):
+        return False
+    return gpu.choose_device(engine.gpu_gb, HOME / engine.python, card)[0] == "cuda"
+
+
+def per_page_here(engine: Engine, here: machine.Machine, card: gpu.Card | None = None) -> float:
+    """Its seconds a page on this computer: on the video card, its card speed (an estimate until measured); else the
+    reference laptop's, faster with more cores for the engines that use every core (a split engine's processes share
+    the pages instead, in make)."""
+    if on_card(engine, card) and engine.gpu_seconds_per_page:
+        return engine.gpu_seconds_per_page
     if (engine.name in THREADED or engine.heavy) and here.cores > REFERENCE_CORES:
         return engine.seconds_per_page * REFERENCE_CORES / here.cores
     return engine.seconds_per_page
 
 
-def why_not_here(engine: Engine, here: machine.Machine) -> str:
+def why_not_here(engine: Engine, here: machine.Machine, card: gpu.Card | None = None) -> str:
     """Why "Check this computer" leaves an installed engine unticked here, in a few words; "" when it ticks it. Too
     big for the computer, not enough memory free now for an AI model (it runs alone, with what's free), or so slow
-    here that a long PDF would take hours (granite-docling: about 5 minutes a page on the reference laptop)."""
+    here that a long PDF would take hours (granite-docling: about 5 minutes a page on the reference laptop; on a video
+    card it may be quick enough)."""
     if not fits(engine, here):
         return f"needs {engine.min_free_gb} GB of memory, this computer has {here.total_gb} GB"
     if engine.heavy and here.free_gb and engine.min_free_gb > here.free_gb + 0.5:
         return f"needs {engine.min_free_gb} GB free, {here.free_gb} GB is free now"
-    seconds = per_page_here(engine, here)
+    seconds = per_page_here(engine, here, card)
     if seconds > SLOW_SECONDS:
         return f"about {round(seconds / 60)} minutes a page here"
     return ""
@@ -110,6 +126,9 @@ def make(names: list[str], infos: list[PageInfo], fast: bool = False, here: mach
     cores = max(1, here.cores)
     budget = max(0.5, here.free_gb - MARGIN_GB) if here.free_gb else 4.0
     plan = Plan([], computer=here.describe())
+    # The video card, read once for the estimate when an AI model that can use one is asked for (runner.py decides
+    # again as each one starts).
+    card = gpu.best() if any(ENGINES[n].gpu_gb for n in names if n in ENGINES) else None
     for name in names:
         engine = ENGINES[name]
         ok, said = engine.available()
@@ -140,7 +159,8 @@ def make(names: list[str], infos: list[PageInfo], fast: bool = False, here: mach
             work /= step.processes
         elif name in THREADED or engine.heavy:
             step.threads = cores
-            work = per_page_here(engine, here) * len(pages)
+            work = per_page_here(engine, here, card) * len(pages)
+            step.on_card = on_card(engine, card)
         step.seconds = round(work + 3, 1)      # + starting the process and its Python
         plan.steps.append(step)
     heavy = [s for s in plan.steps if s.engine.heavy]
@@ -232,6 +252,8 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
             said = (f"not used: {result.problem}" if result.problem else
                     f"{sum(len(p.words) for p in result.pages)} words, {sum(len(p.tables) for p in result.pages)} "
                     f"tables in {round(time.monotonic() - started, 1)} s")
+            if name in runner.DEVICES and not result.problem:
+                said += f" ({runner.DEVICES[name]})"      # on the video card, or why not
             say(f"[{done[0]}/{total}] {step.engine.title}: {said}")
 
     threads: list[threading.Thread] = []

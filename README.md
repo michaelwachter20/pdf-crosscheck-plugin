@@ -60,9 +60,18 @@ with its share of the pages. Each engine has a memory cap, and free memory is lo
 it uses the whole computer without taking it (or a Project Analyzer reading beside it) down. On a bigger computer the
 same reading simply runs more at once, and engines that need more memory come in by themselves.
 
+**An NVIDIA video card** of 4 GB or more is used by the AI models (EasyOCR, Docling, granite-docling, Florence-2,
+PaddleOCR-VL), which are many times faster there; the other engines take seconds a page on the processor and don't
+need one. *Install PDF engines* puts in PyTorch's NVIDIA (CUDA) build for the card's driver (about 2.5 GB more). The
+card is shared with everything else on the computer (Civil 3D, a browser, Teams can hold gigabytes of it), so as each
+AI model starts its free memory is read (`nvidia-smi`): the model goes on the card only when what it needs is free
+there with 0.75 GB to spare, and otherwise reads on the processor as before. *PDF engines on this computer* says
+which it will be (**AI models on**), and the reading says where each one read. `PDF_CROSSCHECK_DEVICE=cpu` keeps them
+all on the processor.
+
 ## Engines
 
-24 engines in 18 families (a family votes once):
+25 engines in 19 families (a family votes once):
 
 | Engine | Family | Kind |
 |---|---|---|
@@ -84,12 +93,18 @@ same reading simply runs more at once, and engines that need more memory come in
 | img2table | | tables in scans |
 | Florence-2 (base) | | a sentence describing each picture (PyTorch; marked as written by a model) |
 | Docling | docling-parse | text layer, layout, TableFormer tables, picture kinds (PyTorch; needs 2.5 GB free) |
-| granite-docling (258M) | granite | reads the page picture whole (PyTorch; needs 4 GB free: the bigger PC) |
+| granite-docling (258M) | granite | reads the page picture whole (PyTorch; needs 4 GB free) |
+| PaddleOCR-VL 1.8 (0.9B) | paddleocr-vl | reads the page picture whole: headings, lists, signs, formulas (PyTorch) |
 
 **The AI models are off unless asked for.** EasyOCR, Docling and Florence-2 (marked `*` in Project Analyzer's
 *Engines to use*) each take every core and gigabytes of memory while they read, so a reading leaves them out unless
 **Also read with the AI models** is ticked (`read --ai`) or they're ticked by hand; **Check this computer** never
-ticks them. granite-docling, minutes a page, is used only when it's named.
+ticks them. granite-docling and PaddleOCR-VL, minutes a page on a processor, are used only when they're named.
+
+**PaddleOCR-VL** (PaddleOCR-VL-1.8, Apache-2.0, about 1.9 GB) is PaddleOCR's document model, run through
+transformers. On one made-up scanned page it read as well as RapidOCR, and wrote the headings, bullets and signs
+(≥, ±) as they are; but on the 24-core PC's processor that page took 8.4 minutes. On an NVIDIA card it reads in
+bfloat16, which should be many times faster (not yet measured).
 
 **RapidOCR medium** (PaddleOCR's PP-OCRv6 medium models, about 140 MB) is also used only when it's ticked or named.
 On its own it reads a scan a little better than the small models RapidOCR comes with (1 to 3 points more of the
@@ -102,11 +117,13 @@ Docling's models go into the plug-in's `models\docling` folder (about 0.8 GB, pl
 plain files: the Hugging Face cache would need Windows symbolic links, which an ordinary account can't make.
 EasyOCR's, docTR's and Florence-2's models go into `models\easyocr`, `models\onnxtr` and `models\florence` the same
 way, not the user's profile, so removing the plug-in's folder removes them too. **Install PDF engines** downloads
-them all (the *AI models* part, about 2.4 GB, PaddleOCR's medium models into `models\rapidocr` too).
+them all (the *AI models* part, about 4.3 GB: PaddleOCR's medium models into `models\rapidocr`, PaddleOCR-VL into
+`models\paddleocr-vl`).
 Downloads check each site's certificate against Windows' own list (`download.py`); where Python can't check one
-that Windows trusts, Windows' own `curl.exe` downloads it. The check is never turned off. A reading never downloads one: until its model is here, an engine
-shows as missing and is left out, and a reading runs Hugging Face's library offline. Hugging Face's own notes go to
-`models\.huggingface` too, so nothing of the plug-in's is in `~\.cache` or anywhere else in the user's profile.
+that Windows trusts, Windows' own `curl.exe` downloads it. The check is never turned off. A reading never downloads
+one: until its model is here, an engine shows as missing and is left out, and a reading runs Hugging Face's library
+offline. Hugging Face's own notes go to `models\.huggingface` too, so nothing of the plug-in's is in `~\.cache` or
+anywhere else in the user's profile.
 
 **What a reading does with what's installed.** Set up but with no engines installed, a PDF with a text layer is still
 read (pdfplumber, pdfminer.six, PDFium); a scanned page needs an OCR engine, so `read` stops with an error saying so
@@ -119,9 +136,9 @@ Scans whose ink is black are read as scanned: the same cleanup made the neural r
 
 Still to come:
 
-- **Phase 2, the rest (a 96 GB, CPU-only PC):** MinerU (its pipeline and its 1.2B model), PaddleOCR-VL and
-  PP-StructureV3. Each is several GB and needs 8 to 16 GB of memory, so they'll be written and checked where they can
-  run. granite-docling is wired up, but on the 7 GB laptop it took over 5 minutes a page, so it waits for that PC.
+- **Phase 2, the rest (the 96 GB PC, with its 8 GB NVIDIA card):** MinerU (its pipeline and its 1.2B model) and
+  PP-StructureV3. Each is several GB and needs 8 to 16 GB of memory. granite-docling and PaddleOCR-VL are wired up;
+  their speed on the card is still to be measured.
 - **Left out:** Marker and Surya (their model license needs a paid license for larger companies), olmOCR (a 7B model,
   minutes a page without a strong graphics card), TurboOCR (needs an NVIDIA card and Linux), Novalad (no released
   code), paperless-ngx (a document server running OCRmyPDF), Umi-OCR (PaddleOCR's engine again), Pandoc (doesn't read

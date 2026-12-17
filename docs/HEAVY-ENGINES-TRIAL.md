@@ -6,13 +6,16 @@ and what to bring back. Written 2026-11-16, at commit `e2f37ff` plus this file (
 
 ## What the user is doing
 
-Trying every high-end, high-intensity PDF reader on a computer big enough to run them all: a 96 GB, CPU-only PC (its
-NVIDIA card is weak; count it as no card). So far the plug-in has only been run on a 7 GB laptop, where the AI models
-are squeezed or left out. The questions for the day:
+Trying every high-end, high-intensity PDF reader on a computer big enough to run them all: a 96 GB, 24-core PC with
+an 8 GB NVIDIA RTX A1000. (This said "count the card as no card"; that was never tested, and on 2026-12-17
+PaddleOCR-VL took 8.4 minutes a page on the processor, so the AI models now use the card when it has room: README,
+"Sized to the computer". Their speed there is still to be measured: that's the first thing to do.) So far the plug-in
+had only been run on a 7 GB laptop, where the AI models are squeezed or left out. The questions for the day:
 
 1. **The heavy engines already wired up** (EasyOCR, Docling, granite-docling, Florence-2): do they run well there,
    how fast, how much memory, and does the cross-check get better with them in?
-2. **The phase-2 engines not written yet** (MinerU, PaddleOCR-VL, PP-StructureV3): they need 8 to 16 GB, so they
+2. **The phase-2 engines not written yet** (MinerU, PP-StructureV3; PaddleOCR-VL is now an engine, `paddleocr-vl`,
+   through transformers in .venv-torch): they need 8 to 16 GB, so they
    were left for this PC. Install, wire up and score the ones whose licenses allow it.
 3. **Which engines stay**, with what defaults, and the registry's numbers made true from measurements.
 
@@ -170,9 +173,11 @@ Warn the user before anything long: a heavy engine takes every core while it rea
    `seconds_per_page` stays the laptop's, so the estimate stays right on both computers. Fix `min_free_gb` if an
    engine's real peak is far from it. Check what **Check this computer** ticks there.
 5. **Phase 2, the new engines**, one at a time, each only after the user's yes on its license, download and size:
-   - **PaddleOCR-VL** (a 0.9B document model) and **PP-StructureV3** (PaddleOCR's layout and table pipeline): they
-     need PaddlePaddle, whose pinned packages may clash with PyTorch's, so give them a Python of their own
-     (`.venv-paddle`, like `.venv-torch`) and a `requirements/paddle.txt`.
+   - **PaddleOCR-VL** (a 0.9B document model): done, through transformers 5 in .venv-torch, no PaddlePaddle needed
+     (`engines/vl_engines.py`). Measure it on the card.
+   - **PP-StructureV3** (PaddleOCR's layout and table pipeline): it needs PaddlePaddle, whose pinned packages may
+     clash with PyTorch's, so give it a Python of its own (`.venv-paddle`, like `.venv-torch`) and a
+     `requirements/paddle.txt`.
    - **MinerU** (its pipeline, and its 1.2B model): check the license first; it has changed between versions.
 
    How an engine is added: see "Adding an engine" below.
@@ -190,8 +195,9 @@ Warn the user before anything long: a heavy engine takes every core while it rea
 - **A registry entry** in `engines/__init__.py`: its own family unless it's built on an engine already there; its kind
   and weights; `min_free_gb` from its measured peak; `seconds_per_page` as on the laptop (estimate from the big PC's
   time × cores / 12 if it can't run on the laptop at all); `heavy=True` for a model; `python=` its venv;
-  `on_by_default=False` if it takes minutes a page. Add it to `STRUCTURE_*` / `SCAN_TABLES` only if it should give a
-  page its structure.
+  `on_by_default=False` if it takes minutes a page; for a PyTorch model, `gpu_gb` (the card memory it needs) and
+  `gpu_seconds_per_page`, and in its reader use `where.device()` (never a library's own "auto"). Add it to
+  `STRUCTURE_*` / `SCAN_TABLES` only if it should give a page its structure.
 - **Install:** a `Part` in `install.py` (what, where from, size) and its requirements file; models into `models\<name>`
   as plain files (the Hugging Face cache needs symbolic links an ordinary account can't make).
 - **The window:** nothing to do; `engines --names` lists it, and `cli._tick_label` names it (add a `KIND_WORDS`
