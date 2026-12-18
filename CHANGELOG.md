@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.2.0 (unreleased)
+## v0.2.0 (2026-12-18)
 
 - **PaddleOCR-VL votes on scanned pages with tables.** Its words have no positions, so there it sat out (its table
   words couldn't be told from the rest of the page): a third of the made-up bench. On such a page its words are now

@@ -164,8 +164,19 @@ Still to come:
 
 ## Installing
 
-In Project Analyzer: *Plug-ins > Install a plug-in*, then *Set up a plug-in* (its own Python and the first packages),
-then **PDF Crosscheck > Install PDF engines**: it says what's missing and how big it is, asks, and installs it all
+It's a plug-in of [Project Analyzer](https://github.com/michaelwachter20/project-analyzer) (0.4.0 or newer), on
+Windows.
+
+1. On this repository's [Releases page](https://github.com/michaelwachter20/pdf-crosscheck-plugin/releases), download
+   the latest `pdf-crosscheck-plugin-vX.Y.Z.zip` and unzip it (Downloads is fine: Project Analyzer copies it).
+2. In Project Analyzer: *Plug-ins > Install a plug-in*, choose the unzipped folder, then *Set up a plug-in* (its own
+   Python and the first packages, from pypi.org; it asks first).
+3. **PDF Crosscheck > Install PDF engines**: choose **Where the engines go** (a folder of their own, so an update of
+   the plug-in doesn't download them again), tick *Download and install what's missing* and press *Check*.
+
+To update, install the new release's folder the same way; engines in a folder of their own are kept.
+
+**Install PDF engines** says what's missing and how big it is, asks, and installs it all
 into the engines folder (about 4 GB when everything is missing, the AI model included; 2.5 GB more with an NVIDIA
 card). **PDF engines on this computer** shows what's ready. From the command line, `python -m pdf_crosscheck install`
 lists what's missing and `install --yes` installs it.
@@ -209,8 +220,9 @@ which):
 .venv-torch\Scripts\python -m pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu132
 ```
 
-(`requirements\` is the plug-in's folder's.) Then the programs in the engines folder's `tools\` (not in Git): Poppler for Windows unpacked into `tools\poppler`, a Java 21 runtime
-(Eclipse Temurin JRE) into `tools\java`, and `npm install --prefix tools\node @llamaindex/liteparse @opendocsg/pdf2md`.
+(`requirements\` is the plug-in's folder's.) Then the programs in the engines folder's `tools\` (not in Git): Poppler
+for Windows unpacked into `tools\poppler`, a Java 21 runtime (Eclipse Temurin JRE) into `tools\java`, and
+`npm install --prefix tools\node @llamaindex/liteparse @opendocsg/pdf2md`.
 Tesseract and PdfCraft are found where they're installed. About 3 GB in all. `python -m pdf_crosscheck engines` says
 what's ready.
 
@@ -231,3 +243,18 @@ python -m unittest discover -s tests -t tests
 The tests make their own PDFs (`tests/makepdf.py`): a made-up two-page specification with a ruled table and a picture,
 and a "scanned" copy of it (tilted, blurred, speckled). The born-digital one must come out word for word with no
 disagreement; on the scan, every important word in the output that isn't the right answer must carry a mark.
+
+## Publishing a release
+
+For the maintainer. Pushing a version tag builds the download and publishes it on the Releases page by itself
+([.github/workflows/release.yml](.github/workflows/release.yml)); the zip holds the paths in
+[release_files.txt](release_files.txt), no tests.
+
+1. Set the version in **three** places, all the same: `pyproject.toml`, `plugin.json` and
+   `src/pdf_crosscheck/__init__.py`. Give CHANGELOG.md a `## v0.2.1 (date)` section: it becomes the release's notes.
+   If the plug-in now needs a newer Project Analyzer, raise `"analyzer"` in `plugin.json`.
+2. Run the tests and commit.
+3. In GitHub Desktop, *History*, right-click that commit, *Create Tag...*, name it `v0.2.1`; then *Push origin*.
+4. The repository's *Actions* tab shows the build; a minute later the release is on the Releases page. A tag that
+   doesn't match all three versions, or a CHANGELOG without its section, stops the build before anything is
+   published.

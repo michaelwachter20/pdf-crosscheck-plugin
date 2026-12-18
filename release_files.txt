@@ -1,0 +1,11 @@
+# What the release zip holds, one path per line (a file or a whole folder), read by .github/workflows/release.yml.
+# The plug-in and its documents only: no tests, no developer guides. Project Analyzer installs the unzipped folder as a
+# plug-in (plugin.json), sets up its Python from pyproject.toml, and Install PDF engines reads requirements\.
+# tests/test_release.py checks every path here is in the repository and nothing the plug-in needs is left out.
+plugin.json
+pyproject.toml
+src
+requirements
+README.md
+CHANGELOG.md
+LICENSE

@@ -3,7 +3,7 @@
   "title": "PDF Crosscheck",
   "version": "0.2.0",
   "description": "Turns the PDFs you choose into Markdown, as well as they can be read: every PDF reader and OCR engine that fits this computer reads each one, they're cross-checked word by word, and a review lists every disagreement. Standalone: Project Analyzer reads its jobs with its own reader and never through this.",
-  "analyzer": ">=0.3.5",
+  "analyzer": ">=0.4.0",
   "python": ".venv/Scripts/python.exe",
   "section": "PDF Crosscheck",
   "pages": [
