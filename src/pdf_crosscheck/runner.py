@@ -177,14 +177,15 @@ DEVICES: dict[str, str] = {}
 
 
 def _one_process(engine: Engine, work: Path, copy: Path, pages: list[int], cap: float, threads: int,
-                 part: str, device: str = "cpu") -> EngineResult:
-    """One worker process for `pages`; never raises. `device` "cuda": an AI model reads on the video card."""
+                 part: str, device: str = "cpu", card: str = "") -> EngineResult:
+    """One worker process for `pages`. `device` "cuda": an AI model reads on the video card, the one whose id is `card`
+    (the only one it's shown: on a computer with two, it would take the first, not the one with room)."""
     out = work / f"reading-{engine.name}{part}.json"
     out.unlink(missing_ok=True)
     timeout = time_allowed(engine, len(pages))
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PDF_CROSSCHECK_THREADS": str(threads),
            "PDF_CROSSCHECK_DEVICE": device,
-           "PDF_CROSSCHECK_CAP_GB": str(round(cap, 2)),     # an engine may size its own work to it
+           **({"CUDA_VISIBLE_DEVICES": card} if card and device == "cuda" else {}),
            # The maths libraries set aside working memory for every thread they start: they get the engine's count.
            **{name: str(threads) for name in ("OMP_THREAD_LIMIT", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                                                 "MKL_NUM_THREADS", "NUMEXPR_MAX_THREADS")},
@@ -211,7 +212,7 @@ def _one_process(engine: Engine, work: Path, copy: Path, pages: list[int], cap: 
     return EngineResult.from_dict(json.loads(out.read_text(encoding="utf-8")))
 
 
-PICTURE_KINDS = ("ocr", "table", "describe")     # the engines that read the page pictures
+PICTURE_KINDS = ("ocr", "table")     # the engines that read the page pictures
 RENDER_GB = 0.5             # what one process drawing pictures needs (a 300 dpi page, its Python, PDFium)
 
 
@@ -287,9 +288,17 @@ def _render_first(engine: Engine, copy: Path, work: Path, pages: list[int]) -> N
 
 
 def run_engine(engine: Engine, work: Path, copy: Path, digest: str, pages: list[int], use_cache: bool = True,
-               processes: int = 1, threads: int = 1, cap_gb: float | None = None) -> EngineResult:
+               processes: int = 1, threads: int = 1) -> EngineResult:
     """One engine's reading of `pages`, from the cache or by running it in `processes` worker processes of `threads`
     threads each. Never raises: what went wrong is the result's `problem`."""
+    try:
+        return _run_engine(engine, work, copy, digest, pages, use_cache, processes, threads)
+    except Exception as error:  # noqa: BLE001 - the plan waits for every engine: one raising here would never end
+        return EngineResult(engine.name, "", problem=f"{type(error).__name__}: {error}"[:300])
+
+
+def _run_engine(engine: Engine, work: Path, copy: Path, digest: str, pages: list[int], use_cache: bool,
+                processes: int, threads: int) -> EngineResult:
     ok, version = engine.available()
     if not ok:
         return EngineResult(engine.name, "", problem=version)
@@ -306,20 +315,24 @@ def run_engine(engine: Engine, work: Path, copy: Path, digest: str, pages: list[
     except Exception as error:  # noqa: BLE001 - a page that can't be rendered is this engine's problem, said
         return EngineResult(engine.name, version, problem=f"the pages couldn't be drawn for OCR: {error}"[:300])
     processes = max(1, min(processes, len(pages))) if engine.split else 1
-    cap = cap_gb or cap_for(engine, free)
+    cap = cap_for(engine, free)
     # An AI model goes on the video card when it fits there now (gpu.py); the card's free memory is read as it starts,
     # since another program may have taken it since the plan was made.
-    device, where = gpu.choose_device(engine.gpu_gb, HOME / engine.python if engine.python else Path(sys.prefix))
+    card = gpu.best() if engine.gpu_gb else None
+    device, where = gpu.choose_device(engine.gpu_gb, HOME / engine.python if engine.python else Path(sys.prefix), card)
     if engine.gpu_gb:
         DEVICES[engine.name] = where if device == "cuda" else f"on the processor: {where}"
     if processes == 1:
-        result = _one_process(engine, work, copy, pages, cap, threads, "", device)
+        result = _one_process(engine, work, copy, pages, cap, threads, "", device, card.uuid if card else "")
     else:
         chunks = [pages[i::processes] for i in range(processes)]
         parts: list[EngineResult | None] = [None] * processes
 
         def go(n: int) -> None:
-            parts[n] = _one_process(engine, work, copy, chunks[n], cap / processes + 0.3, 1, f"-{n}")
+            try:
+                parts[n] = _one_process(engine, work, copy, chunks[n], cap / processes + 0.3, 1, f"-{n}")
+            except Exception as error:  # noqa: BLE001 - its pages carry why, and aren't kept as read
+                parts[n] = EngineResult(engine.name, "", problem=f"{type(error).__name__}: {error}"[:300])
 
         runners = [threading.Thread(target=go, args=(n,)) for n in range(processes)]
         for t in runners:

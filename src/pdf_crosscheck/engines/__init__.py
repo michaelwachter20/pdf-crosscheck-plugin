@@ -1,8 +1,7 @@
 """The registry of engines: who they are, which family they belong to, how much their vote counts, what they need.
 
 **Kinds.** `text` engines read the text layer, `ocr` engines read the page's picture, `table` engines only find
-tables (their grids are compared with each other, compose.py). (A `describe` kind, an engine that writes a sentence
-about each picture, is still understood by the rest of the code; Florence-2 was one, and was removed.)
+tables (their grids are compared with each other, compose.py).
 
 **Families.** Readers built on the same engine make the same mistakes, so they vote once: pdfplumber is built on
 pdfminer, LiteParse on PDFium, OCRmyPDF's OCR is Tesseract. A family's vote goes to its best-weighted member's
@@ -55,7 +54,7 @@ def model_env(offline: bool) -> dict[str, str]:
     suggestion to install its faster downloader on every file (`hf_xet`), no usage reports. `offline` (a reading)
     also forbids any download: the models are fetched only by the installer, after the person's yes."""
     # USE_HUB_KERNELS=NO: on a video card transformers fetches compiled code ("kernels") from Hugging Face for some
-    # layers (granite-docling's), which a reading, offline, can't, and failed; the plug-in never runs code downloaded
+    # layers (a removed model's), which a reading, offline, can't, and failed; the plug-in never runs code downloaded
     # with a model anyway. Its own layers are used instead.
     env = {"HF_HOME": str(HF_HOME), "HF_HUB_DISABLE_PROGRESS_BARS": "1", "HF_HUB_DISABLE_XET": "1",
            "HF_HUB_DISABLE_TELEMETRY": "1", "TQDM_DISABLE": "1", "USE_HUB_KERNELS": "NO"}
@@ -69,7 +68,7 @@ class Engine:
     name: str
     title: str
     family: str
-    kind: str                                   # text, ocr, table or describe
+    kind: str                                   # text, ocr or table
     module: str
     weight: dict = field(default_factory=dict)  # page kind -> weight; a kind left out: the engine doesn't vote there
     min_free_gb: float = 0.3
@@ -78,7 +77,7 @@ class Engine:
     split: bool = False
     python: str = LIGHT
     frame: str = "crop"                         # where its boxes count from: the crop box, or "sheet" (pdfinfo.py)
-    source: str = ""                            # where it comes from, for the "engines" list
+    source: str = ""                            # where it comes from, and its license: for whoever reads this list
     license: str = ""
     on_by_default: bool = True                  # used when no engines are named (an AI model only with `read --ai`)
     # An AI model that can run on an NVIDIA card (gpu.py): the card memory it needs, and its seconds a page there

@@ -56,8 +56,6 @@ def _element(document: Document, element: Element, marks: bool) -> str:
         box = element.box
         size = f'{(box[2] - box[0]) / 72:.1f}" x {(box[3] - box[1]) / 72:.1f}"' if box else ""
         lines = [f"> **Picture** ({size})" + (f": {_words(element.caption, marks)}" if element.caption else "")]
-        if element.description:
-            lines.append("> Description (written by a model, not checked): " + " ".join(element.description.split()))
         if element.tokens:
             lines.append(f"> Text in it: {_words(element.tokens, marks)}")
         return "\n".join(lines)

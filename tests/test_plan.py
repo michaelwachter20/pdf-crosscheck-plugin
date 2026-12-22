@@ -293,6 +293,17 @@ class EngineTicksTest(unittest.TestCase):
         self.assertIn("Tesseract", named_ai)
         self.assertIn("PaddleOCR-VL", named_ai, "--ai adds the AI model to the engines named")
 
+    def test_the_bench_finds_each_engines_own_reading(self):
+        """"pdfcraft" is scored by its own kept reading, not by "pdfcraft-ocr"'s."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as cache:
+            for name in ("pdfcraft-1.2-aa-1", "pdfcraft-ocr-1.2-bb-1"):
+                (Path(cache) / f"abc-{name}.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(cli.kept_reading(Path(cache), "abc", "pdfcraft").name, "abc-pdfcraft-1.2-aa-1.json")
+            self.assertEqual(cli.kept_reading(Path(cache), "abc", "pdfcraft-ocr").name, "abc-pdfcraft-ocr-1.2-bb-1.json")
+            self.assertIsNone(cli.kept_reading(Path(cache), "abc", "rapidocr"))
+
     def test_check_this_computer(self):
         laptop = self.answer("--suggest", Machine(6.8, 1.8, 12, ""))
         self.assertIn("tesseract", laptop["tick"])

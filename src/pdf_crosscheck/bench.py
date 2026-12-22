@@ -16,10 +16,8 @@ The right answers and the readings stay outside the repository: they're made fro
 
 from __future__ import annotations
 
-import json
 import re
 from difflib import SequenceMatcher
-from pathlib import Path
 
 from . import tokens
 

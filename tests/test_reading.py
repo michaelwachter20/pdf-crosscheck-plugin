@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import makepdf
 from pdf_crosscheck import cli, tokens
@@ -185,9 +186,15 @@ class ReadingTest(unittest.TestCase):
         code, said = self.read(self.pdf, "--pages", "1")
         self.assertEqual(code, 0, said)
         said = io.StringIO()
-        with contextlib.redirect_stdout(said):
-            code = cli.main(["read", str(self.pdf), "--out", str(self.source / "md")])
-        self.assertEqual(code, 1)
+        elsewhere = self.home / "another job"
+        elsewhere.mkdir(exist_ok=True)
+        other = elsewhere / "Spec.pdf"
+        other.write_bytes(self.pdf.read_bytes())
+        with contextlib.redirect_stdout(said), \
+                mock.patch.object(cli, "_read_one", side_effect=AssertionError("nothing may be read")):
+            self.assertEqual(cli.main(["read", str(other), str(self.pdf), "--out", str(self.source / "md")]), 1,
+                             "a later PDF's own folder is refused before the first is read")
+            self.assertEqual(cli.main(["read", str(self.pdf), "--out", str(self.source / "md")]), 1)
         self.assertIn("Choose another folder", said.getvalue())
         self.assertEqual(_digest(self.source), self.before, "the PDFs' folder holds exactly what it held")
 

@@ -59,6 +59,15 @@ def cmd_read(args) -> int:
     """`read`: each PDF given, one after another, into the output folder. One that can't be read is said and the
     others still are; the exit code is 1 when any couldn't be (the last line says which)."""
     pdfs = [Path(p) for p in args.pdf]
+    # Every PDF's folder is checked before any is read: the first one's files would otherwise already be in the folder
+    # of a later one (a job folder).
+    out = Path(args.out) if args.out else default_out()
+    beside = [pdf for pdf in pdfs if pdf.is_file() and _inside(out, pdf.parent)]
+    if beside:
+        print(f"The output folder {out} is the PDF's own folder or inside it"
+              + (f" ({beside[0].name})" if len(pdfs) > 1 else "") + ". Choose another folder: nothing is ever "
+              "written next to the PDF (it may be in a job folder).")
+        return 1
     if len(pdfs) == 1:
         return _read_one(pdfs[0], args, pdfs[0].stem)
     failed = []
@@ -73,16 +82,23 @@ def cmd_read(args) -> int:
 
 def _stems(pdfs: list[Path]) -> list[str]:
     """The name each PDF's files get in the output folder: its own, with " (2)", " (3)"... for a second PDF of the same
-    name (from another folder), so no reading writes over another's.
+    name (from another folder), so no reading writes over another's, nor over a PDF's really named "Spec (2)".
 
     >>> _stems([Path("a/Spec.pdf"), Path("b/Spec.pdf"), Path("b/Plan.pdf"), Path("c/spec.PDF")])
     ['Spec', 'Spec (2)', 'Plan', 'spec (3)']
+    >>> _stems([Path("a/Spec.pdf"), Path("b/Spec.pdf"), Path("b/Spec (2).pdf")])
+    ['Spec', 'Spec (3)', 'Spec (2)']
     """
-    seen: dict[str, int] = {}
+    own = {pdf.stem.lower() for pdf in pdfs}
+    taken: set[str] = set()
     stems = []
     for pdf in pdfs:
-        count = seen[pdf.stem.lower()] = seen.get(pdf.stem.lower(), 0) + 1
-        stems.append(pdf.stem if count == 1 else f"{pdf.stem} ({count})")
+        stem, count = pdf.stem, 1
+        while stem.lower() in taken or (count > 1 and stem.lower() in own):
+            count += 1
+            stem = f"{pdf.stem} ({count})"
+        taken.add(stem.lower())
+        stems.append(stem)
     return stems
 
 
@@ -96,10 +112,6 @@ def _read_one(pdf: Path, args, stem: str) -> int:
             print(f"{pdf.name} isn't a PDF.")
             return 1
     out = Path(args.out) if args.out else default_out()
-    if _inside(out, pdf.parent):
-        print(f"The output folder {out} is the PDF's own folder or inside it. Choose another folder: nothing is ever "
-              "written next to the PDF (it may be in a job folder).")
-        return 1
     # Everything the reading writes besides the Markdown goes into the output folder's .pdf-crosscheck: the work
     # folder (the PDF's copy, the page pictures), the kept readings, and every engine's temporary files. Before, they
     # went to %TEMP% and %LOCALAPPDATA%, on C:, whatever drive the output was on (a 961-page book: about 1 GB).
@@ -230,7 +242,7 @@ ABOUT = {
     "camelot": "ruled tables", "tabula": "tables (Java)", "img2table": "tables in scans",
 }
 # What each kind of engine is called after its name in the window's tick boxes.
-KIND_WORDS = {"text": "text", "ocr": "OCR", "table": "tables", "describe": "pictures"}
+KIND_WORDS = {"text": "text", "ocr": "OCR", "table": "tables"}
 # The short names the engines page shows.
 SHORT = {"pypdfium2": "PDFium", "pymupdf": "PyMuPDF", "poppler": "Poppler", "pdfcraft": "PdfCraft",
          "pdf2md": "pdf2md", "opendataloader": "OpenDataLoader", "tesseract": "Tesseract",
@@ -262,7 +274,10 @@ def cmd_engines(args) -> int:
     if args.suggest:
         # "Check this computer": the ones it runs well now, and why the others are left out. Never the AI model: it
         # takes the video card or the whole computer while it reads, so it's the person's own choice, ticked by hand.
-        left = {name: plan.why_not_here(ENGINES[name], here) for name in listed}
+        from . import gpu
+
+        card = gpu.best() if any(ENGINES[name].gpu_gb for name in listed) else None
+        left = {name: plan.why_not_here(ENGINES[name], here, card) for name in listed}
         tick = [name for name in listed if not left[name] and not ENGINES[name].heavy]
         out = "; ".join(f"{SHORT.get(n, ENGINES[n].title)} ({why})" for n, why in left.items() if why)
         print(json.dumps({"tick": tick, "note": f"{here.describe()}: {len(tick)} of {len(listed)} ticked."
@@ -380,6 +395,13 @@ def kept_digest(digest: str, cache: Path) -> str:
     return runner.turned_digest(digest, turns) if turns else digest
 
 
+def kept_reading(cache: Path, digest: str, name: str) -> Path | None:
+    """The newest kept reading of one engine in `cache`; "pdfcraft" doesn't take "pdfcraft-ocr"'s for its own."""
+    longer = [f"{digest}-{other}-" for other in ENGINES if other.startswith(f"{name}-")]
+    kept = [f for f in cache.glob(f"{digest}-{name}-*.json") if not f.name.startswith(tuple(longer))]
+    return max(kept, key=lambda f: f.stat().st_mtime, default=None)
+
+
 def cmd_bench(args) -> int:
     """Read every PDF in a folder that has its right answer beside it (NAME.truth.txt), and score each (bench.py)."""
     import contextlib
@@ -396,23 +418,24 @@ def cmd_bench(args) -> int:
         return 1
     print(f"{'PDF':14} {'right words':>12} {'best engine':>20} {'wrong, marked':>14} {'wrong, unmarked':>16} "
           f"{'of them important':>18} {'marks':>6}")
-    worst = 0
+    worst = unread = 0
     for pdf in pdfs:
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
             code = main(["read", str(pdf), "--out", str(out)] + (["--engines", args.engines] if args.engines else [])
                         + (["--ai"] if args.ai else []))
         if code:
-            print(f"{pdf.stem:14} couldn't be read: {said.getvalue().strip().splitlines()[-1:]}")
+            unread += 1
+            print(f"{pdf.stem:14} couldn't be read: {(said.getvalue().strip().splitlines() or [''])[-1]}")
             continue
         md = (out / f"{pdf.stem}.md").read_text(encoding="utf-8")
         data = json.loads((out / f"{pdf.stem}.json").read_text(encoding="utf-8"))
         digest = kept_digest(runner.sha256(pdf), places.reading_cache(out))[:24]
         engine_words = {}
         for name in data.get("engines", {}):
-            kept = sorted(places.reading_cache(out).glob(f"{digest}-{name}-*.json"), key=lambda f: f.stat().st_mtime)
+            kept = kept_reading(places.reading_cache(out), digest, name)
             if kept:
-                reading = json.loads(kept[-1].read_text(encoding="utf-8"))
+                reading = json.loads(kept.read_text(encoding="utf-8"))
                 engine_words[name] = [w["text"] for page in reading.get("pages", []) for w in page.get("words", [])]
         got = bench.score(pdf.with_suffix(".truth.txt").read_text(encoding="utf-8"), md, data, engine_words)
         worst = max(worst, got["important_unmarked"])
@@ -420,7 +443,7 @@ def cmd_bench(args) -> int:
               f"{got['marked']:>14} {got['unmarked']:>16} {got['important_unmarked']:>18} {got['flags']:>6}")
         if args.verbose and got["quiet"]:
             print(f"{'':14} not marked: {' '.join(got['quiet'])}")
-    return 1 if worst else 0
+    return 1 if worst or unread else 0
 
 
 def cmd_pages(args) -> int:
@@ -525,7 +548,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ai", action="store_true", help="also the AI model, as `read --ai`")
     p.set_defaults(run=cmd_bench)
     p = sub.add_parser("install", help="list the engine parts that are missing; --yes installs them")
-    p.add_argument("--yes", action="store_true", help="download and install them (about 4 GB when all are missing)")
+    p.add_argument("--yes", action="store_true", help="download and install them (about 5 GB when all are missing)")
     p.add_argument("--updates", action="store_true",
                    help="also say which installed engines have a newer version (only asks; downloads nothing)")
     p.add_argument("--to", metavar="FOLDER",

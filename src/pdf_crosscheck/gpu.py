@@ -36,6 +36,7 @@ class Card:
     total_gb: float
     free_gb: float
     cuda: str               # the newest CUDA its driver runs ("13.4"), "" when it doesn't say
+    uuid: str = ""          # its own id ("GPU-1f2e..."): with two cards, PyTorch's first one may be the other
 
 
 def allowed() -> bool:
@@ -55,18 +56,19 @@ def _smi() -> str | None:
 
 
 def parse_cards(listing: str, cuda: str = "") -> list[Card]:
-    """`nvidia-smi --query-gpu=name,memory.total,memory.free --format=csv,noheader,nounits` as cards (MiB to GB).
+    """`nvidia-smi --query-gpu=name,memory.total,memory.free,uuid --format=csv,noheader,nounits` as cards (MiB to GB).
 
-    >>> parse_cards("NVIDIA RTX A1000, 8188, 3679\\n", "13.4")
-    [Card(name='NVIDIA RTX A1000', total_gb=8.0, free_gb=3.6, cuda='13.4')]
+    >>> parse_cards("NVIDIA RTX A1000, 8188, 3679, GPU-1f2e\\n", "13.4")
+    [Card(name='NVIDIA RTX A1000', total_gb=8.0, free_gb=3.6, cuda='13.4', uuid='GPU-1f2e')]
     >>> parse_cards("")
     []
     """
     cards = []
     for line in listing.splitlines():
-        parts = [p.strip() for p in line.rsplit(",", 2)]
-        if len(parts) == 3 and parts[1].replace(".", "").isdigit() and parts[2].replace(".", "").isdigit():
-            cards.append(Card(parts[0], round(float(parts[1]) / 1024, 1), round(float(parts[2]) / 1024, 1), cuda))
+        parts = [p.strip() for p in line.rsplit(",", 3)]
+        if len(parts) == 4 and parts[1].replace(".", "").isdigit() and parts[2].replace(".", "").isdigit():
+            cards.append(Card(parts[0], round(float(parts[1]) / 1024, 1), round(float(parts[2]) / 1024, 1), cuda,
+                              parts[3]))
     return cards
 
 
@@ -87,8 +89,8 @@ def cards() -> list[Card]:
     if not smi:
         return []
     try:
-        listing = subprocess.run([smi, "--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"],
-                                 capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+        listing = subprocess.run([smi, "--query-gpu=name,memory.total,memory.free,uuid",
+                                  "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
         header = subprocess.run([smi], capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired):
         return []

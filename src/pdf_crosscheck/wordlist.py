@@ -5,7 +5,7 @@ leans on, and Tesseract's tools write it out (combine_tessdata, then dawg2wordli
 wanted from the Tesseract on this computer, kept in the engines' models folder (wordlist\\eng.txt) and read from there
 after; nothing is downloaded. Without Tesseract there's no list, and everything that uses one does without.
 
-Only words of small letters are kept (338,080 entries become about 230,000): a capitalized word may be a name the list
+Only words of small letters are kept (338,080 entries become about 173,000): a capitalized word may be a name the list
 lacks, so a word is only ever called unknown when it's all small letters.
 """
 

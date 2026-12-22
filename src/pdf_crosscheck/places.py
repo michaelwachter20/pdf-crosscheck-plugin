@@ -17,7 +17,7 @@ the tests and for a person trying another folder once).
 
 **The engines' Python.** The plug-in's own Python (.venv) is made by Project Analyzer from whichever Python runs its
 window: on a computer whose newest Python is 3.15 that's 3.15, which onnxruntime (docTR, RapidOCR) and scikit-image
-(EasyOCR) had no packages for yet, so the light and PyTorch engines couldn't install at all. The engines' Pythons are
+had no packages for yet, so the light and PyTorch engines couldn't install at all. The engines' Pythons are
 therefore built from a version their packages are published for (SUPPORTED), found with Windows' `py` launcher when
 the running Python is another version. The plug-in's own Python only runs the commands and the text-layer readers.
 """

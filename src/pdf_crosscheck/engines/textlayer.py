@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .. import frames
 from ..model import PageReading, TableGrid, Word
 
 
@@ -25,6 +26,12 @@ TURNED_SIN = 0.09                  # a letter turned more than about 5 degrees (
 def _is_turned(char: dict) -> bool:
     a, b = (char.get("matrix") or (1.0, 0.0))[:2]
     return abs(b) > TURNED_SIN * max(abs(a) + abs(b), 1e-9) or a < 0
+
+
+def _off_corner(page) -> tuple[float, float]:
+    """What to take off pdfplumber's positions to count from the sheet's top left corner: 0, 0 but on a sheet whose
+    MediaBox doesn't start at 0, 0 (its positions there keep the PDF's own start)."""
+    return float(page.bbox[0]), float(page.bbox[1])
 
 
 def _turned_words(chars: list[dict]) -> list[Word]:
@@ -93,18 +100,25 @@ def read_pdfplumber(pdf: Path, pages: list[int], work: Path, infos) -> list[Page
             turned = [c for c in page.chars if _is_turned(c)]
             level = page.filter(lambda o: o.get("object_type") != "char" or not _is_turned(o)) if turned else page
             words = _turned_words(turned)
+            left, top = _off_corner(page)
+
+            def moved(box):
+                return _box(box[0] - left, box[1] - top, box[2] - left, box[3] - top)
+
+            for word in words:
+                word.box = moved(word.box)
             for w in level.extract_words(return_chars=True):
                 chars = w.get("chars") or []
                 sizes = sorted(float(c.get("size", 0)) for c in chars) or [0.0]
                 bold = sum("bold" in str(c.get("fontname", "")).lower() for c in chars) > len(chars) / 2
                 fonts = tuple(sorted({str(c.get("fontname", "")) for c in chars} - {""}))
-                words.append(Word(w["text"], _box(w["x0"], w["top"], w["x1"], w["bottom"]),
+                words.append(Word(w["text"], moved((w["x0"], w["top"], w["x1"], w["bottom"])),
                                   size=round(sizes[len(sizes) // 2], 2), bold=bold, fonts=fonts))
             tables = []
             for table in page.find_tables():
-                rows = [[_box(*cell) if cell else None for cell in row.cells] for row in table.rows]
+                rows = [[moved(cell) if cell else None for cell in row.cells] for row in table.rows]
                 texts = [[cell or "" for cell in row] for row in table.extract()]
-                tables.append(TableGrid(_box(*table.bbox), rows, texts))
+                tables.append(TableGrid(moved(table.bbox), rows, texts))
             found.append(PageReading(number, float(page.width), float(page.height), words, tables))
     return found
 
@@ -168,7 +182,9 @@ def available_pypdfium2() -> tuple[bool, str]:
 
 def read_pypdfium2(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
     """PDFium's characters with their boxes, joined into words at whitespace (PDFium adds the spaces and line breaks
-    it works out itself as characters of their own)."""
+    it works out itself as characters of their own). PDFium gives a character's box as the PDF stores it, before the
+    page is turned: frames.on_sheet puts it where it's seen, or on a landscape drawing no word of it lay near any other
+    reader's."""
     import pypdfium2 as pdfium
 
     found = []
@@ -176,8 +192,8 @@ def read_pypdfium2(pdf: Path, pages: list[int], work: Path, infos) -> list[PageR
     try:
         for number in pages:
             page = doc[number - 1]
-            media = page.get_mediabox()
-            width, height = float(media[2] - media[0]), float(media[3])     # the sheet: boxes count from its top
+            media, turn = page.get_mediabox(), page.get_rotation()
+            width, height = frames.size(media, turn)          # the sheet: boxes count from its top left corner
             text_page = page.get_textpage()
             words: list[Word] = []
             text, boxes = "", []
@@ -185,13 +201,13 @@ def read_pypdfium2(pdf: Path, pages: list[int], work: Path, infos) -> list[PageR
                 char = text_page.get_text_range(i, 1)
                 if not char or char.isspace():
                     if text:
-                        words.append(_pdfium_word(text, boxes, height))
+                        words.append(_pdfium_word(text, boxes, media, turn))
                     text, boxes = "", []
                     continue
                 text += char
                 boxes.append(text_page.get_charbox(i))
             if text:
-                words.append(_pdfium_word(text, boxes, height))
+                words.append(_pdfium_word(text, boxes, media, turn))
             text_page.close()
             page.close()
             found.append(PageReading(number, width, height, words))
@@ -200,9 +216,9 @@ def read_pypdfium2(pdf: Path, pages: list[int], work: Path, infos) -> list[PageR
     return found
 
 
-def _pdfium_word(text: str, boxes: list, height: float) -> Word:
+def _pdfium_word(text: str, boxes: list, media, turn: int) -> Word:
     left = min(b[0] for b in boxes)
     bottom = min(b[1] for b in boxes)
     right = max(b[2] for b in boxes)
     top = max(b[3] for b in boxes)
-    return Word(text, _box(left, height - top, right, height - bottom))
+    return Word(text, _box(*frames.on_sheet((left, bottom, right, top), media, turn)))

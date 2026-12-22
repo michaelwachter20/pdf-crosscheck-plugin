@@ -3,7 +3,7 @@
 **Which engines.** Every engine that is installed and fits the computer: one that needs more memory than the computer
 has at all is left out, and said so (on the 96 GB PC the heavy ones come in by themselves). Text engines read every
 page; OCR engines the scans and the pages with pictures, and the text pages too unless `fast`; table engines every
-page; the picture describer only pages with pictures.
+page.
 
 **How many at once.** Light engines run side by side while there is memory for them (each needs its `min_free_gb`
 free, and MARGIN_GB stays for everything else; engines already running count at their `min_free_gb`, measured
@@ -112,8 +112,6 @@ def pages_for(engine: Engine, infos: list[PageInfo], fast: bool) -> list[int]:
         return [i.page for i in infos if i.kind != "text" or not fast]
     if engine.kind == "table":
         return [i.page for i in infos]
-    if engine.kind == "describe":
-        return [i.page for i in infos if i.pictures]
     return []
 
 

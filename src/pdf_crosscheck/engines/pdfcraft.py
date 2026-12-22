@@ -17,6 +17,9 @@ from ..model import PageReading, Word
 from . import render
 
 
+AT_ONCE = 16                # page pictures open together while the PDF for its OCR is made
+
+
 def available_pdfcraft() -> tuple[bool, str]:
     exe = programs.find("pdfcraft")
     if not exe:
@@ -56,13 +59,16 @@ def read_pdfcraft_ocr(pdf: Path, pages: list[int], work: Path, infos) -> list[Pa
 
     exe = programs.find("pdfcraft")
     sizes = {i.page: (i.width, i.height) for i in infos}
-    images = [Image.open(render.page_image(pdf, number, work)) for number in pages]
+    paths = [render.page_image(pdf, number, work) for number in pages]
     with tempfile.TemporaryDirectory(dir=work) as scratch:
         scratch = Path(scratch)
         pictures = scratch / "pictures.pdf"
-        images[0].save(pictures, save_all=True, append_images=images[1:], resolution=render.DPI)
-        for image in images:
-            image.close()
+        # AT_ONCE pictures in memory at a time (about 8 MB each): a whole 961-page book's took gigabytes.
+        for start in range(0, len(paths), AT_ONCE):
+            images = [Image.open(path) for path in paths[start:start + AT_ONCE]]
+            images[0].save(pictures, save_all=True, append_images=images[1:], resolution=render.DPI, append=start > 0)
+            for image in images:
+                image.close()
         out = scratch / "ocr"
         out.mkdir()
         programs.run(exe, ["batch", str(pictures), "--steps", "ocr", "--out-dir", str(out), "--dpi", str(render.DPI),

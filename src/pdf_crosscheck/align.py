@@ -14,7 +14,7 @@ voting "nothing": a text-layer reader on a scan has no opinion, it isn't saying 
 reading with the most weight; its *agreement* is its share of all the weight. Readings that differ only in spacing
 ("12 + 50" and "12+50", "back fill" and "backfill") are the same reading. A segment is *flagged* when agreement is
 below 0.6, or below 0.7 when any reading of it holds an important word (tokens.important): a number, a station,
-"not". So with two families an important word needs both, with three one dissent is flagged, with four or more one
+"not"; and an important word only one OCR family read so, whatever its weight, when another read it differently. So with two families an important word needs both, with three one dissent is flagged, with four or more one
 odd reading is outvoted; and three or more families agreeing stand when each other reading is one family's alone
 (BROAD), whatever their share of the weight. A segment read by one family only is *single*: not flagged (nothing disagreed), but counted
 in the review.
@@ -57,7 +57,10 @@ read two pages of a book straight across while the others read one page then the
 instead of voting on it: otherwise its one long mismatch would join every word there into one segment, and nothing
 the others agree on could be accepted. Unless the pivot is the odd one: when readers of two or more other families
 can't line up with the pivot over the same stretch but read it alike among themselves (a shaded table row the pivot
-made garbage of), they vote on it after all, and outvote the pivot there.
+made garbage of), they vote on it after all, and outvote the pivot there. And unless the words are nowhere in the
+pivot's reading (`_elsewhere`): then it isn't the same text in another order but text the pivot missed, a paragraph or
+a note, and it is voted on like any words one reader has and another lacks, so it's kept or marked, never dropped
+without a word.
 """
 
 from __future__ import annotations
@@ -73,6 +76,7 @@ AGREE_IMPORTANT = 0.7
 ABSTAIN_SHARE = 0.05     # a reading with fewer words than this share of the fullest reading abstains
 ORDER_WINDOW = 40        # words either side where a reader without positions may have put a word in another order
 LOST_SPAN = 8            # a mismatch longer than this many words: the reader sits that stretch out
+MISSED = 0.3             # ... unless less than this share of it is in the pivot's reading: text the pivot missed
 REVOTE_WORDS = 4         # a flagged stretch this long or longer is voted on again inside
 BROAD = 3                # families agreeing that make a majority stand when every other reading has one family
 # A number with a half in it, as compared (NFKC writes "½" as "1/2"): "22" + "1/2" + "°".
@@ -172,14 +176,28 @@ def _maps(pivot: list[str], other: list[str], n: int):
     return before, after, inside, inserts, lost
 
 
-def _rejoin_agreeing(maps: dict, others: list[Voter], alike: float = 0.6) -> None:
-    """Take back into the vote each lost stretch that readers of two or more families read alike (see the module's
-    description): it then counts as an ordinary replaced stretch. Changes `maps` in place."""
+def _elsewhere(words: list[str], pivot: list[str]) -> float:
+    """The share of a stretch's neighbouring word pairs that are in the pivot's reading too: most of them for the same
+    text read in another order, next to none for text the pivot hasn't got.
+
+    >>> _elsewhere("c d e a b".split(), "a b c d e".split()), _elsewhere("see note 4".split(), "a b c d e".split())
+    (0.75, 0.0)
+    """
+    there = set(zip(pivot, pivot[1:]))
+    pairs = list(zip(words, words[1:]))
+    return sum(pair in there for pair in pairs) / len(pairs) if pairs else 0.0
+
+
+def _rejoin_agreeing(maps: dict, others: list[Voter], pivot: list[str], alike: float = 0.6) -> None:
+    """Take back into the vote each lost stretch that readers of two or more families read alike, and each one the
+    pivot (`pivot`: its words) hasn't got anywhere (see the module's description): it then counts as an ordinary
+    replaced or inserted stretch. Changes `maps` in place."""
     stretches = []          # (engine, family, i1, i2, its words there)
     for v in others:
         before, after, _inside, _inserts, lost = maps[v.engine]
         for i1, i2 in lost:
-            j1, j2 = after[i1], before[i2]
+            # Words put in between two of the pivot's: both ends are the same cut, whose `before` is where they start.
+            j1, j2 = (before[i1], after[i1]) if i1 == i2 else (after[i1], before[i2])
             if j1 is not None and j2 is not None and j2 > j1:
                 stretches.append((v.engine, v.family, i1, i2, v.norm[j1:j2]))
     rejoin = set()
@@ -190,7 +208,8 @@ def _rejoin_agreeing(maps: dict, others: list[Voter], alike: float = 0.6) -> Non
                 continue
             if SequenceMatcher(None, words, other_words, autojunk=False).ratio() >= alike:
                 families.add(other_family)
-        if len(families) >= 2:
+        missed = i2 - i1 <= LOST_SPAN and _elsewhere(words, pivot) < MISSED
+        if len(families) >= 2 or missed:
             rejoin.add((engine, i1, i2))
     for engine, i1, i2 in rejoin:
         _before, _after, inside, inserts, lost = maps[engine]
@@ -211,7 +230,7 @@ def vote(pivot: Voter, others: list[Voter], depth: int = 0) -> list[Segment]:
     region_families = len({v.family for v in [pivot, *others]})
     n = len(pivot.norm)
     maps = {v.engine: _maps(pivot.norm, v.norm, n) for v in others}
-    _rejoin_agreeing(maps, others)
+    _rejoin_agreeing(maps, others, pivot.norm)
     cuts = [p for p in range(n + 1) if p in (0, n) or not any(p in m[2] for m in maps.values())]
     pieces: list[tuple[int, int, dict[str, tuple[list[str], list[str]]]]] = []
     def span(v: Voter, a: int, b: int, start: list, end: list):
@@ -543,6 +562,10 @@ def _decide(a: int, b: int, spans: dict, voters: dict[str, Voter], pivot: str) -
         behind[key] = behind.get(key, 0) + 1
     broad = behind[winner] >= BROAD and all(n <= 1 for k, n in behind.items() if k != winner)
     flagged = families > 1 and not broad and agreement < (AGREE_IMPORTANT if is_important else AGREE)
+    # On a scan the AI model's weight (3) can carry a place alone, against one other reader even past AGREE_IMPORTANT:
+    # an important word read differently still needs a second family behind it, or a mark.
+    if is_important and families > 1 and behind[winner] < 2 and all(voters[e].ocr for e in keys if keys[e] == winner):
+        flagged = True
     ocr_keys = {keys[e] for e in keys if voters[e].ocr}
     ocr_families = sum(1 for e in keys if voters[e].ocr)
     if (not flagged and ocr_families >= BROAD and len(ocr_keys) == 1 and winner not in ocr_keys

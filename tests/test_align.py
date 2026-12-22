@@ -4,13 +4,13 @@ import setup_path  # noqa: F401 - the package in src/, without installing
 import doctest
 import unittest
 
-from pdf_crosscheck import align, compose, machine, model, pdfinfo, runner, tokens
+from pdf_crosscheck import align, compose, frames, machine, model, pdfinfo, runner, tokens
 from pdf_crosscheck.align import Voter, vote
 from pdf_crosscheck.engines import render, tesseract
 
 
 def load_tests(loader, tests, ignore):
-    for module in (align, compose, machine, model, pdfinfo, runner, tokens, tesseract, render):
+    for module in (align, compose, frames, machine, model, pdfinfo, runner, tokens, tesseract, render):
         tests.addTests(doctest.DocTestSuite(module))
     return tests
 
@@ -51,6 +51,38 @@ class VoteTest(unittest.TestCase):
         self.assertEqual(chosen(segs), "set the invert of the pipe")
         self.assertEqual(chosen(vote(v("a", readings[0]), [v(str(n), r) for n, r in enumerate(readings[1:])])),
                          "set the invert ofthe pipe", "without a vocabulary, the most shared spelling")
+
+    def test_a_paragraph_the_pivot_missed_is_never_dropped_unmarked(self):
+        """More words than LOST_SPAN that the pivot hasn't got: kept when two of three families read them, marked when
+        only one of two or three did (they vanished without a mark), outvoted by three without them."""
+        base, tail = "The pipe class is III for all runs shown", "See detail 4 for the trench section"
+        more = "Contractor shall verify inverts at MH-3 and MH-4 before ordering 12 inch RCP pipe"
+        full, short = f"{base} {more} {tail}", f"{base} {tail}"
+        both = vote(v("a", short), [v("b", full), v("c", full)])
+        self.assertEqual(chosen(both), full)
+        for others in ([v("b", full)], [v("b", full), v("c", short)]):
+            segs = vote(v("a", short), others)
+            self.assertEqual(chosen(segs), short)
+            self.assertTrue(any(s.flagged and s.readings["b"] == more for s in segs), "the review shows what b read")
+        outvoted = vote(v("a", short), [v("b", full), v("c", short), v("d", short)])
+        self.assertFalse(any(s.flagged for s in outvoted))
+
+    def test_the_same_text_in_another_order_still_sits_out(self):
+        """A reader that went across two pages joins no long mismatch: its words are elsewhere in the pivot."""
+        left = "The pipe class is III for all runs shown on this sheet"
+        right = "Backfill is placed in lifts of eight inches and compacted before the next"
+        segs = vote(v("a", f"{left} {right}"), [v("b", f"{right} {left}"), v("c", f"{left} {right}")])
+        self.assertEqual(chosen(segs), f"{left} {right}")
+        self.assertFalse(any(s.flagged for s in segs))
+
+    def test_a_heavy_reader_alone_on_a_number_is_marked(self):
+        """The AI model weighs 3 on a scan: against one other reader that alone is 75% of the vote, yet a number needs
+        two families behind it, or a mark. An ordinary word it may decide."""
+        def scan(engine, text, weight=1.0):
+            return Voter(engine, engine, weight, text.split(), ocr=True)
+        segs = vote(scan("tesseract", "STA 13+75 is shovvn"), [scan("paddleocr-vl", "STA 13+15 is shown", 3.0)])
+        self.assertEqual([(s.chosen, s.flagged) for s in segs], [(["STA"], False), (["13+15"], True), (["is"], False),
+                                                             (["shown"], False)])
 
     def test_two_families_must_agree_on_an_important_word(self):
         segs = vote(v("a", "STA 13+75 to"), [v("b", "STA 13475 to")])

@@ -53,7 +53,8 @@ def available_pymupdf() -> tuple[bool, str]:
 
 def read_pymupdf(pdf: Path, pages: list[int], work: Path, infos) -> list[PageReading]:
     """MuPDF's words with their boxes, each given the size and boldness of the text span it sits in; and MuPDF's own
-    table finder."""
+    table finder. MuPDF places words on the page before it's turned (/Rotate); its rotation_matrix puts them where
+    they're seen."""
     import pymupdf
 
     found = []
@@ -61,6 +62,11 @@ def read_pymupdf(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRea
     try:
         for number in pages:
             page = doc[number - 1]
+            turned = page.rotation_matrix
+
+            def shown(box):
+                return _box(*(pymupdf.Rect(box) * turned))
+
             spans = [(s["bbox"], s["size"], bool(s["flags"] & 16))
                      for block in page.get_text("dict")["blocks"] for line in block.get("lines", [])
                      for s in line["spans"]]
@@ -68,7 +74,7 @@ def read_pymupdf(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRea
             for x0, y0, x1, y1, text, _block, _line, _no in page.get_text("words"):
                 cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
                 span = next((s for s in spans if s[0][0] <= cx <= s[0][2] and s[0][1] <= cy <= s[0][3]), None)
-                words.append(Word(text, _box(x0, y0, x1, y1), size=round(span[1], 2) if span else None,
+                words.append(Word(text, shown((x0, y0, x1, y1)), size=round(span[1], 2) if span else None,
                                   bold=span[2] if span else False))
             tables = []
             try:

@@ -1,4 +1,4 @@
-# The light engines (phase 1), in the plug-in's own Python (.venv). Each fits a 7 GB laptop.
+# The light engines (phase 1), in the engines' own Python (.venv-engines). Each fits a 7 GB laptop.
 # Text layer
 pdfplumber>=0.11,<0.12
 pypdfium2>=4.30,<6

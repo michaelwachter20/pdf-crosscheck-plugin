@@ -1,5 +1,9 @@
 # Trying the heavy engines on the big PC (hand-over)
 
+> **Done, kept as a record.** The trial ended on 2026-12-17 (Results, below): PaddleOCR-VL stayed, EasyOCR, Docling,
+> granite-docling and Florence-2 were removed, so commands here that name them no longer work. What isn't tried yet is
+> in the README, "Still to come". For how things are now, read [CLAUDE.md](../CLAUDE.md) and the README.
+
 **For the AI assistant working with the user on the bigger computer.** Read this first, then [CLAUDE.md](../CLAUDE.md)
 and [README.md](../README.md). It says what the user is about to do, where the work stands, the rules they've set,
 and what to bring back. Written 2026-11-16, at commit `e2f37ff` plus this file (v0.2.0, unreleased).
@@ -39,7 +43,7 @@ had only been run on a 7 GB laptop, where the AI models are squeezed or left out
   no system settings. Tesseract's installer asks Windows for permission: if that's refused, leave it, since the other
   OCR families still vote.
 - **Commits:** run the tests first, commit locally, **no AI attribution lines** (no Co-Authored-By). The user pushes
-  with GitHub Desktop. The repository is private and stays private.
+  with GitHub Desktop. (The repository was private then; it's public now.)
 - **Plain words** with the user: what it does and what it found, not jargon.
 
 ## Where things stand

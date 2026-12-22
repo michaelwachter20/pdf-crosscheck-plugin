@@ -34,7 +34,7 @@ import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import tokens
+from . import frames, tokens
 from .model import Box
 
 MIN_TEXT_CHARS = 30          # fewer readable characters than this on a page: it's a scan
@@ -123,10 +123,19 @@ def classify(pdf: Path, pages: list[int] | None = None, progress=None) -> list[P
             if progress:
                 progress(done - 1, len(wanted))
             page = doc.pages[number - 1]
-            # The crop box, in top-left sheet coordinates (pdfplumber gives both boxes bottom-left).
-            media, crop = page.mediabox, page.cropbox or page.mediabox
-            dx, dy = float(crop[0] - media[0]), float(media[3] - crop[3])
-            cw, ch = float(crop[2] - crop[0]), float(crop[3] - crop[1])
+            # The crop box on the sheet as shown, from the PDF's own boxes and turn: pdfplumber's version of them counts
+            # from the top or the bottom depending on its release, and is off on a turned page. A crop box can reach
+            # past its sheet; a viewer shows what's on it.
+            own = page.page_obj
+            wide, high = frames.size(own.mediabox, own.rotate)
+            x0, y0, x1, y1 = frames.on_sheet(own.cropbox or own.mediabox, own.mediabox, own.rotate)
+            x0, y0, x1, y1 = max(x0, 0.0), max(y0, 0.0), min(x1, wide), min(y1, high)
+            if x1 <= x0 or y1 <= y0:
+                x0, y0, x1, y1 = 0.0, 0.0, wide, high
+            cw, ch = x1 - x0, y1 - y0
+            crop_at = (round(x0, 2), round(y0, 2))
+            # ... and as pdfplumber's own positions count (from its bbox, not from the sheet's corner).
+            dx, dy = x0 + float(page.bbox[0]), y0 + float(page.bbox[1])
 
             def seen(c) -> bool:
                 cx, cy = (c["x0"] + c["x1"]) / 2 - dx, (c["top"] + c["bottom"]) / 2 - dy
@@ -158,7 +167,7 @@ def classify(pdf: Path, pages: list[int] | None = None, progress=None) -> list[P
                     pictures.append(box)
             kind = "scan" if readable < MIN_TEXT_CHARS or hidden else ("mixed" if pictures else "text")
             found.append(PageInfo(number, round(cw, 2), round(ch, 2), kind, readable, round(bad, 3), pictures,
-                                  bool(hidden), (round(dx, 2), round(dy, 2))))
+                                  bool(hidden), crop_at))
             page.close()        # its characters and images, cached by pdfplumber, go
     if progress:
         progress(len(found), len(found))

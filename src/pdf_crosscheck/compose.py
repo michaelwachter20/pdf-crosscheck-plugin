@@ -30,7 +30,7 @@ order, and when the finders that looked disagree on its number of rows and colum
 table is marked and the review says what each saw. The words in its cells are still voted on, word by word, like any
 other; on a scan each table is voted on by itself, its words row by row (_scanned_tables).
 
-**Pictures** are described by their size, caption, the text in them, and a describe engine's sentence when one ran.
+**Pictures** are described by their size, caption and the text in them.
 
 **Turned text** (a note up the margin, a sideways title) is read by itself, after the page's body: a word whose box is
 far taller than wide is taken out of the lines (it would join every line beside it) and voted on as a region of its
@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 
 from . import align, wordlist
 from .engines import ENGINES, SCAN_TABLES, STRUCTURE_OCR, STRUCTURE_TABLES, STRUCTURE_TEXT, TEXT_TABLES
-from .model import Box, EngineResult, PageReading, TableGrid, Word, inside
+from .model import LASTING, Box, EngineResult, PageReading, TableGrid, Word, inside
 from .pdfinfo import PageInfo
 from .tokens import normalize as normalize_text
 from .tokens import printed
@@ -90,7 +90,6 @@ class Element:
     rows: list[list[list[Token]]] = field(default_factory=list)
     caption: list[Token] = field(default_factory=list)
     box: Box | None = None
-    description: str = ""              # a picture's, written by a describe engine (none now)
     block: int = 0                     # which block of the page it's in (the reading order: block, then top)
     flag: int | None = None            # a table whose finders disagreed: its review entry
 
@@ -1141,18 +1140,6 @@ def page_tables(readings: dict[str, PageReading], info: PageInfo,
     return chosen
 
 
-def _describe(readings: dict[str, PageReading], box: Box) -> str:
-    """What the engines say about the picture in `box`: a describe engine's sentence first, then any other engine's
-    note about it, joined; "" when none said anything (no engine describes pictures now: Florence-2 was removed)."""
-    said = []
-    for engine, reading in sorted(readings.items(), key=lambda er: ENGINES.get(er[0]) is None or
-                                  ENGINES[er[0]].kind != "describe"):
-        for picture in reading.pictures:
-            if overlap(tuple(picture["box"]), box) >= 0.6 and picture.get("text") and picture["text"] not in said:
-                said.append(picture["text"])
-    return " ".join(said)
-
-
 _FIG_WORD = re.compile(r"^(fig\.?|figure|photo|exhibit|plate)$", re.IGNORECASE)
 _FIG_NUMBER = re.compile(r"^[0-9]+[a-z]?[.:]?$|^[ivx]+[.:]?$", re.IGNORECASE)
 
@@ -1190,14 +1177,12 @@ def split_caption(tokens: list[Token]) -> tuple[list[Token], list[Token]]:
     return tokens, []
 
 
-def _figures(info: PageInfo, elements: list[Element], picture_tokens: list[list[Token]],
-             readings: dict[str, PageReading] | None = None) -> list[Element]:
+def _figures(info: PageInfo, elements: list[Element], picture_tokens: list[list[Token]]) -> list[Element]:
     """A figure element per picture, taking its caption from the paragraph just below (or above) it."""
     figures = []
     for n, box in enumerate(info.pictures):
         own, inside_caption = split_caption(picture_tokens[n] if n < len(picture_tokens) else [])
-        figure = Element("figure", box[1], tokens=own, box=box, caption=inside_caption,
-                         description=_describe(readings or {}, box))
+        figure = Element("figure", box[1], tokens=own, box=box, caption=inside_caption)
         if inside_caption:
             figures.append(figure)
             continue
@@ -1225,6 +1210,9 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
     if alone:
         stats.notes.append(show_through(*alone))
         return stats
+    # An engine that read part of the page only (the AI model's answer reached its limit) still votes; it's said.
+    stats.notes += [f"{ENGINES[e].title}: {r.note.removeprefix(LASTING)}." for e, r in readings.items()
+                    if e in ENGINES and r.words and r.note.startswith(LASTING)]
     tables = page_tables(readings, info, flags)
     grids = [t for t, _f in tables]
     if scan and grids:
@@ -1312,7 +1300,7 @@ def compose_page(info: PageInfo, results: dict[str, EngineResult], flags: list[F
             picture_tokens.append(ordered)
         else:
             picture_tokens.append([])
-    figures = _figures(info, elements, picture_tokens, readings)
+    figures = _figures(info, elements, picture_tokens)
     for figure in figures:
         figure.block = block_of(figure.box, blocks)
     # Reading order: a spread's left page before its right, then block by block, then top to bottom.
@@ -1413,7 +1401,9 @@ def to_crop_frame(result: EngineResult, infos: list[PageInfo]) -> EngineResult:
 
     for page in result.pages:
         info = by_page.get(page.page)
-        if not info or info.crop == (0.0, 0.0):
+        if not info:
+            continue
+        if info.crop == (0.0, 0.0) and (page.width, page.height) == (info.width, info.height):
             continue
         dx, dy = info.crop
         kept = []
@@ -1462,6 +1452,19 @@ FONT_READER = "pdfplumber"        # the text reader that says which fonts a word
 FONT_CHECKABLE = re.compile(r"^[\x21-\x7e°]+$")   # a word of plain characters (and degree signs), as compared
 
 
+BAND = 20.0                       # points: a page's words are looked up by the strip of the page they're in
+
+
+def _by_height(words: list[Word]) -> dict[int, list[tuple[int, Word]]]:
+    """A page's words that say where they are, by strip (BAND), each with its place in the reading's order. Each word
+    of a page was measured against every OCR word of it before: on a dense page, millions of comparisons."""
+    strips: dict[int, list[tuple[int, Word]]] = {}
+    for n, word in enumerate(words):
+        if word.box:
+            strips.setdefault(int(word.center[1] // BAND), []).append((n, word))
+    return strips
+
+
 def font_checks(results: dict[str, EngineResult], infos: list[PageInfo]) -> dict[str, tuple[int, int, list[str]]]:
     """For each font: (words checked, words the OCR readings contradicted, a few of those, "text / OCR")."""
     reader = results.get(FONT_READER)
@@ -1477,15 +1480,17 @@ def font_checks(results: dict[str, EngineResult], infos: list[PageInfo]) -> dict
         if kinds.get(page.page) == "scan":
             continue
         ocr_pages = [results[e].page(page.page) for e in families.values()]
-        ocr_words = [[w for w in p.words if w.box] for p in ocr_pages if p is not None and not p.note]
+        ocr_words = [_by_height(p.words) for p in ocr_pages if p is not None and not p.note]
         for word in page.words:
             # A word with a letter or sign OCR can't read (φ, λ, ∫) says nothing against its font: a broken map
             # shows ordinary characters ("1" for "(", "d" for "δ"), a sound symbol font the real ones OCR misreads.
             if not word.box or not word.fonts or not FONT_CHECKABLE.match(normalize_text(word.text)):
                 continue
             seen: dict[str, int] = {}
+            bands = range(int((word.box[1] - 1.0) // BAND), int((word.box[3] + 1.0) // BAND) + 1)
             for words in ocr_words:
-                inside_it = [normalize_text(w.text) for w in words if inside(w.center, word.box, 1.0)]
+                near = sorted((item for band in bands for item in words.get(band, ())), key=lambda item: item[0])
+                inside_it = [normalize_text(w.text) for _n, w in near if inside(w.center, word.box, 1.0)]
                 if inside_it:
                     key = align._key(inside_it)
                     seen[key] = seen.get(key, 0) + 1

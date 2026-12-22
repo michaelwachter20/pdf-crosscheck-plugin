@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import setup_path  # noqa: F401 - the package in src/, without installing
-from pdf_crosscheck import engines, gpu, install, machine, plan
+from pdf_crosscheck import engines, gpu, install, machine, plan, runner
 from pdf_crosscheck.engines import vl_engines
 from pdf_crosscheck.pdfinfo import PageInfo
 
@@ -91,6 +91,28 @@ class CardTest(unittest.TestCase):
             made = plan.make(["paddleocr-vl"], [info], here=here)
         self.assertTrue(made.steps[0].on_card)
         self.assertLess(made.steps[0].seconds, vl.seconds_per_page)
+
+
+class TwoCardsTest(unittest.TestCase):
+    def test_the_worker_sees_only_the_card_that_was_measured(self):
+        """With two cards PyTorch's first can be the small one: the worker is shown only the one with room."""
+        big = gpu.Card("NVIDIA RTX A4000", 16.0, 14.0, "13.4", "GPU-big")
+        small = gpu.Card("NVIDIA RTX A1000", 8.0, 1.0, "13.4", "GPU-small")
+        vl = engines.ENGINES["paddleocr-vl"]
+        seen = {}
+
+        def started(command, **options):
+            seen.update(options["env"])
+            raise OSError("not started in a test")
+
+        with tempfile.TemporaryDirectory() as work, mock.patch.object(gpu, "cards", return_value=[small, big]), \
+                mock.patch.object(gpu, "torch_build", return_value="13.2"), \
+                mock.patch.dict(engines._checked, {vl.name: (True, "1")}), \
+                mock.patch.object(runner, "_render_first"), mock.patch.object(runner.subprocess, "Popen", started), \
+                mock.patch.dict(os.environ, {gpu.SETTING: ""}):
+            result = runner.run_engine(vl, Path(work), Path("x.pdf"), "d", [1], use_cache=False)
+        self.assertEqual(seen.get("CUDA_VISIBLE_DEVICES"), "GPU-big")
+        self.assertIn("not started in a test", result.problem, "and a process that can't start is a problem, said")
 
 
 class RegistryTest(unittest.TestCase):

@@ -152,7 +152,8 @@ def read_tabula(pdf: Path, pages: list[int], work: Path, infos) -> list[PageRead
                     continue
                 rows.append([_box(c["left"], c["top"], c["left"] + c["width"], c["top"] + c["height"]) for c in cells])
                 texts.append([c.get("text", "") for c in cells])
-            if rows:
+            # On a page turned 270 degrees Tabula puts its tables off the page (measured): no use to anyone there.
+            if rows and table["left"] + table["width"] > 0 and table["top"] + table["height"] > 0:
                 box = _box(table["left"], table["top"], table["left"] + table["width"], table["top"] + table["height"])
                 found[number].tables.append(TableGrid(box, rows, texts))
     return [found[n] for n in pages]

@@ -1,7 +1,6 @@
 # PDF Crosscheck Plugin
 
-Reads a PDF with every PDF reader and OCR engine that fits the computer, one at a time, lines their readings up word
-by word, votes, and writes the PDF as Markdown: headings, paragraphs, tables, pictures with their captions and the text
+Reads a PDF with every PDF reader and OCR engine that fits the computer, lines their readings up word by word, votes, and writes the PDF as Markdown: headings, paragraphs, tables, pictures with their captions and the text
 in them. A second file, the review, lists every place the readers disagreed, what each one read, and what was chosen.
 Nothing is sent anywhere: every engine runs on this computer.
 
@@ -14,6 +13,8 @@ python -m pdf_crosscheck read "D:\Specs\Elm Street Drainage.pdf" "D:\Specs\MH-3 
 python -m pdf_crosscheck engines
 python -m pdf_crosscheck pages "D:\Specs\Elm Street Drainage.pdf"
 ```
+
+(`python` here is the plug-in's own, `.venv\Scripts\python` in its folder: [Installing](#installing).)
 
 `read` reads the PDFs one after another; one that can't be read doesn't stop the others, and two of the same name
 (from different folders) get `NAME` and `NAME (2)`. `pages` says, quickly and without OCR, what kind each page is
@@ -36,8 +37,8 @@ costs nothing).
 
 1. **Each page is sorted** (`pdfinfo.py`): a real text layer, a scan, or text with pictures. A text layer that is mostly
    unreadable (a font without a character map) counts as a scan.
-2. **Every engine reads**, one at a time, in a process of its own with a memory cap, from a copy of the PDF in the
-   temporary folder. A reading is kept (by the PDF's fingerprint and the engine's version), so stopping half way or
+2. **Every engine reads**, in a process of its own with a memory cap, from a copy of the PDF in the output folder's
+   hidden `.pdf-crosscheck` folder; as many at once as the computer has room for. A reading is kept (by the PDF's fingerprint and the engine's version), so stopping half way or
    reading again costs nothing.
 3. **The words are lined up**: readers that know where their words are are put in the same order, line by line; then
    each is matched against the reader that gives the page its structure.
@@ -48,7 +49,8 @@ costs nothing).
    On a scan only OCR votes. Spacing differences don't count (`12 + 50` is `12+50`).
 5. **Important words need a stronger majority**: anything with a digit (stations, elevations, sizes, RFI numbers,
    dates), units and signs, and words like *not*, *shall*, *min*. With two families they must agree; with three, one
-   dissent is marked; with four or more, one odd reading is outvoted.
+   dissent is marked; with four or more, one odd reading is outvoted. One OCR reader alone never decides one unmarked
+   against another's reading, however much its vote weighs.
 6. **Never a quiet guess**: whatever didn't reach its majority is chosen by the vote and marked.
 
 ## Sized to the computer
@@ -112,7 +114,7 @@ and voting beside it they outvoted it.
 **RapidOCR medium** (PaddleOCR's PP-OCRv6 medium models, about 140 MB) is also used only when it's ticked or named.
 On its own it reads a scan a little better than the small models RapidOCR comes with (1 to 3 points more of the
 right words on 8 of 9 made-up scans, about half as many wrong words), but worse on a faded photocopy, and in the
-full cross-check it moved the average only from 86.7% to 86.9%, at about twice the time (6.7 s a page against 3.0)
+full cross-check (before PaddleOCR-VL joined it) it moved the average only from 86.7% to 86.9%, at about twice the time (6.7 s a page against 3.0)
 and memory (1.3 GB at the peak against 0.7). It's the same family as RapidOCR, so ticking both still gives one vote.
 Worth it on a scan you need read as well as possible.
 
@@ -138,8 +140,8 @@ Scans whose ink is black are read as scanned: the same cleanup made the neural r
 Still to come:
 
 - **Phase 2, the rest (the 96 GB PC, with its 8 GB NVIDIA card):** MinerU (its pipeline and its 1.2B model) and
-  PP-StructureV3. Each is several GB and needs 8 to 16 GB of memory. How much PaddleOCR-VL's vote helps the full
-  cross-check is still to be scored on the bench, and whether it should give a scan its structure.
+  PP-StructureV3. Each is several GB and needs 8 to 16 GB of memory. Whether PaddleOCR-VL should also give a scan
+  its structure is still to be tried.
 - **Left out:** Marker and Surya (their model license needs a paid license for larger companies), olmOCR (a 7B model,
   minutes a page without a strong graphics card), TurboOCR (needs an NVIDIA card and Linux), Novalad (no released
   code), paperless-ngx (a document server running OCRmyPDF), Umi-OCR (PaddleOCR's engine again), Pandoc (doesn't read
@@ -151,8 +153,8 @@ Still to come:
   that character by every text reader alike (OCR engines can't read stacked equations either, so nothing contradicts
   it).
 - Pronunciation and other phonetic symbols ("ə") are read as the nearest letter by every OCR engine.
-- On a scan, "≤" and "≥" are read as "<" and ">", "±" as "+", by every OCR engine, unmarked (nothing contradicts
-  them); Greek letters as their Latin look-alikes, "ñ" and "ü" often as "ii". Two other shapes every engine misreads
+- On a scan, "≤" and "≥" are read as "<" and ">", "±" as "+", by every OCR engine but PaddleOCR-VL, unmarked (nothing
+  contradicts them unless the AI model reads too); Greek letters as their Latin look-alikes, "ñ" and "ü" often as "ii". Two other shapes every engine misreads
   are marked: a stacked fraction read as "%" ("wall%"), and an equation label with a letter read as a digit ("(5.51)"
   in a document of "(5.5A)", "(5.5B)"...).
 - Two columns are read one after the other when an empty strip runs between them (a narrow gutter counts when it's
@@ -169,15 +171,18 @@ Windows.
 
 1. On this repository's [Releases page](https://github.com/michaelwachter20/pdf-crosscheck-plugin/releases), download
    the latest `pdf-crosscheck-plugin-vX.Y.Z.zip` and unzip it (Downloads is fine: Project Analyzer copies it).
-2. In Project Analyzer: *Plug-ins > Install a plug-in*, choose the unzipped folder, then *Set up a plug-in* (its own
-   Python and the first packages, from pypi.org; it asks first).
-3. **PDF Crosscheck > Install PDF engines**: choose **Where the engines go** (a folder of their own, so an update of
+2. In Project Analyzer, on the **Plug-ins** page: **Install a plug-in**, and choose the unzipped folder that has
+   `plugin.json` in it (unzipping can put it one folder down); then **Set it up** beside the plug-in (its own Python
+   and the first packages, from pypi.org; it asks first).
+3. Two kinds of engine come from elsewhere, and are left out without it: LiteParse and pdf2md need
+   [Node.js](https://nodejs.org) on the computer before the next step, and PdfCraft comes from the ArtCraft Launcher.
+4. **PDF Crosscheck > Install PDF engines**: choose **Where the engines go** (a folder of their own, so an update of
    the plug-in doesn't download them again), tick *Download and install what's missing* and press *Check*.
 
 To update, install the new release's folder the same way; engines in a folder of their own are kept.
 
 **Install PDF engines** says what's missing and how big it is, asks, and installs it all
-into the engines folder (about 4 GB when everything is missing, the AI model included; 2.5 GB more with an NVIDIA
+into the engines folder (about 5 GB when everything is missing, the AI model included; 2.5 GB more with an NVIDIA
 card). **PDF engines on this computer** shows what's ready. From the command line, `python -m pdf_crosscheck install`
 lists what's missing and `install --yes` installs it.
 Ticking **Look for updates** (`install --updates`) also says which installed engines have a newer version, within the
@@ -195,36 +200,23 @@ free its space.
 window runs on a newer Python, the installer finds 3.12 with Windows' `py` launcher; with no 3.12 on the computer it
 says to install it from python.org (it sits beside the others). `PDF_CROSSCHECK_PYTHON` names one by hand.
 
-By hand, in the engines folder, so nothing touches the computer's Python:
+**By hand, without Project Analyzer:** the same, from the plug-in's folder. `install` alone only lists what's missing;
+with `--yes` it downloads it all, into Pythons and folders of its own.
 
 ```bash
-py -3.12 -m venv .venv-engines
+py -3.12 -m venv .venv
 ```
 
 ```bash
-.venv-engines\Scripts\python -m pip install -r requirements\engines.txt
+.venv\Scripts\python -m pip install -e .
 ```
 
 ```bash
-py -3.12 -m venv .venv-torch
+.venv\Scripts\python -m pdf_crosscheck install --yes
 ```
 
-```bash
-.venv-torch\Scripts\python -m pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple -r requirements\torch.txt
-```
-
-With an NVIDIA card, then PyTorch's build for it (cu132 for a driver that runs CUDA 13.2 or newer; `nvidia-smi` says
-which):
-
-```bash
-.venv-torch\Scripts\python -m pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu132
-```
-
-(`requirements\` is the plug-in's folder's.) Then the programs in the engines folder's `tools\` (not in Git): Poppler
-for Windows unpacked into `tools\poppler`, a Java 21 runtime (Eclipse Temurin JRE) into `tools\java`, and
-`npm install --prefix tools\node @llamaindex/liteparse @opendocsg/pdf2md`.
-Tesseract and PdfCraft are found where they're installed. About 3 GB in all. `python -m pdf_crosscheck engines` says
-what's ready.
+`.venv\Scripts\python -m pdf_crosscheck engines` then says what's ready. Tesseract and PdfCraft are found where
+they're installed.
 
 ## Scoring against right answers
 
@@ -237,7 +229,7 @@ PDF better can't quietly make another worse. Right answers made from real docume
 ## Tests
 
 ```bash
-python -m unittest discover -s tests -t tests
+.venv\Scripts\python -m unittest discover -s tests -t tests
 ```
 
 The tests make their own PDFs (`tests/makepdf.py`): a made-up two-page specification with a ruled table and a picture,

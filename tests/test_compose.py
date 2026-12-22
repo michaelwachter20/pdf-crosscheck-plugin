@@ -1,13 +1,15 @@
 """Putting a page together, on made-up readings: the crop box's frame, words split at line ends, signs set apart,
 the OCR check on a text page, and the scoring's own reading of a Markdown file."""
 
+import tempfile
 import unittest
+from pathlib import Path
 
 import setup_path  # noqa: F401 - the package in src/, without installing
 from pdf_crosscheck import bench, compose
 from pdf_crosscheck.align import Voter, vote
 from pdf_crosscheck.compose import Element, Token
-from pdf_crosscheck.model import EngineResult, PageReading, TableGrid, Word
+from pdf_crosscheck.model import LASTING, EngineResult, PageReading, TableGrid, Word
 from pdf_crosscheck.pdfinfo import PageInfo
 
 
@@ -29,6 +31,73 @@ class FrameTest(unittest.TestCase):
         reading = PageReading(1, 531, 657, [Word("spikes", (51, 60, 77, 70))])
         moved = compose.to_crop_frame(EngineResult("pymupdf", "1", [reading]), [info])
         self.assertEqual(moved.pages[0].words[0].box, (51, 60, 77, 70))
+
+
+def sheet(path, media, crop, turn):
+    """A PDF of one page saying MH-3, its MediaBox, crop box and /Rotate as given, drawn at (300, 500)."""
+    stream = b"BT /F1 20 Tf 300 500 Td (MH-3) Tj ET"
+    boxes = "/MediaBox[%g %g %g %g]" % media + ("/CropBox[%g %g %g %g]" % crop if crop else "")
+    objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+               (f"<</Type/Page/Parent 2 0 R{boxes}/Rotate {turn}/Contents 4 0 R"
+                "/Resources<</Font<</F1 5 0 R>>>>>>").encode(),
+               b"<</Length %d>> stream\n%s\nendstream" % (len(stream), stream),
+               b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>"]
+    out, starts = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        starts.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    table = b"".join(b"%010d 00000 n \n" % at for at in starts)
+    path.write_bytes(out + b"xref\n0 6\n0000000000 65535 f \n" + table
+                     + b"trailer <</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % len(out))
+
+
+class TurnedSheetTest(unittest.TestCase):
+    def test_words_lie_where_they_are_seen(self):
+        """On a page turned by /Rotate, on a sheet that doesn't start at 0, 0, with an off-centre crop box: every
+        reader's word is where its ink is in the page's picture (PDFium's and MuPDF's weren't, nor anyone's under an
+        off-centre crop box)."""
+        import pypdfium2 as pdfium
+
+        from pdf_crosscheck import pdfinfo
+        from pdf_crosscheck.engines import more_text, textlayer
+
+        readers = {"pdfplumber": textlayer.read_pdfplumber, "pypdfium2": textlayer.read_pypdfium2}
+        try:
+            import pymupdf  # noqa: F401 - only in the engines' own Python
+            readers["pymupdf"] = more_text.read_pymupdf
+        except ImportError:
+            pass
+        plain, moved = (0, 0, 612, 792), (100, 50, 712, 842)
+        with tempfile.TemporaryDirectory() as folder:
+            for media, crop in ((plain, None), (moved, None), (plain, (50, 100, 560, 700)), (moved, (150, 120, 650, 800))):
+                for turn in (0, 90, 180, 270):
+                    pdf = Path(folder) / f"{media[0]}-{bool(crop)}-{turn}.pdf"
+                    sheet(pdf, media, crop, turn)
+                    infos = pdfinfo.classify(pdf)
+                    doc = pdfium.PdfDocument(str(pdf))
+                    page = doc[0]
+                    self.assertEqual((infos[0].width, infos[0].height), page.get_size())
+                    ink = page.render(scale=2, grayscale=True).to_pil().point(lambda grey: 255 * (grey < 128)).getbbox()
+                    page.close()
+                    doc.close()
+                    for name, read in readers.items():
+                        result = EngineResult(name, "1", read(pdf, [1], Path(folder), infos))
+                        words = compose.to_crop_frame(result, infos).pages[0].words
+                        box = [f(w.box[i] for w in words) for i, f in enumerate((min, min, max, max))]
+                        for side in (0, 1):
+                            self.assertAlmostEqual((box[side] + box[side + 2]) / 2, (ink[side] + ink[side + 2]) / 4,
+                                                   delta=8, msg=f"{name} {media} {crop} {turn}")
+
+
+class CutReadingTest(unittest.TestCase):
+    def test_a_reading_that_stops_part_way_is_said(self):
+        """The AI model's answer reached its limit: its words vote, and the page says the rest is missing from it."""
+        info = PageInfo(1, 612, 792, "scan", 0, 0.0)
+        note = LASTING + "its answer reached its limit"
+        document = compose.compose({"paddleocr-vl": EngineResult("paddleocr-vl", "1", [
+            PageReading(1, 612, 792, [Word("Slope")], note=note)])}, [info], "", "Spec.pdf")
+        self.assertTrue(any("reached its limit" in n and LASTING not in n for n in document.pages[0].notes),
+                        document.pages[0].notes)
 
 
 class LineEndTest(unittest.TestCase):
@@ -183,7 +252,7 @@ class TurnedTextTest(unittest.TestCase):
         aside = compose.Element("paragraph", 793, [compose.Token("DRAFT")], block=10 ** 6)
         caption = compose.Element("paragraph", 300, [compose.Token("Figure"), compose.Token("2")],
                                   box=(72, 300, 118, 312))
-        figures = compose._figures(info, [aside, caption], [[]], {})
+        figures = compose._figures(info, [aside, caption], [[]])
         self.assertEqual([t.text for t in figures[0].caption], ["Figure", "2"])
 
 

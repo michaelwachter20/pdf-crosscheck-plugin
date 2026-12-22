@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+**What a reading gets right**
+
+- **A paragraph the lead reader missed is no longer lost.** When it left out a whole run of words, the other readers'
+  text there vanished without a mark, even when two of three had read it. Now it's in the document when enough of
+  them read it, and marked and in the review when they don't.
+- **The AI model alone no longer decides a number unmarked.** Its vote weighs 3 on a scan, so against one other reader
+  "13+15" beat "13+75" with no mark. A number, a sign or a "not" that only one family read so is marked. (Not yet
+  scored on the bench: more marks are expected, not other words.)
+- **Words lie where they are on turned and cropped pages.** On a page turned in the PDF (`/Rotate`), one whose sheet
+  doesn't start at 0, 0, or one with an off-centre crop box, several readers' words were placed elsewhere, so they
+  were lined up with the wrong ones and pictures' text was taken for the page's (`frames.py`). Tabula's tables on a
+  page turned 270 degrees, which it puts off the page, are left out.
+- **PaddleOCR-VL's text:** money keeps its dollar sign ("$12,500"), "# 4 rebar" its number sign, and fractions, raised
+  numbers and units written as formulas come out as text ("3/4", "ft²"). A page whose answer reached the model's limit
+  says so: the end of it is missing from that reading.
+
+**Commands**
+
+- `read` checks the output folder against every PDF's folder before it reads any.
+- Two PDFs named "Spec" beside one really named "Spec (2)" no longer write over each other.
+- An engine that fails in an unexpected way is reported and the reading goes on; it waited forever.
+- With two NVIDIA cards, the AI model reads on the one that was found to have room.
+- "Check this computer" looks at the video card too. `bench` scores each engine by its own reading (`pdfcraft` could get
+  `pdfcraft-ocr`'s) and ends with an error when a PDF couldn't be read.
+- Quicker on dense pages (each word is compared with the OCR words near it, not all of them), and PdfCraft OCR no
+  longer holds every page's picture in memory at once.
+
+The first reading after this update reads a PDF again with the text, table and PdfCraft readers and PaddleOCR-VL
+instead of taking what was kept; the other OCR engines' kept readings still count.
+
 ## v0.2.0 (2026-12-18)
 
 - **PaddleOCR-VL votes on scanned pages with tables.** Its words have no positions, so there it sat out (its table
