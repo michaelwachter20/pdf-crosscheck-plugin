@@ -147,7 +147,7 @@ Still to come:
   code), paperless-ngx (a document server running OCRmyPDF), Umi-OCR (PaddleOCR's engine again), Pandoc (doesn't read
   PDFs; may be used to turn the Markdown into Word).
 
-## Known limits (0.2.0)
+## Known limits (0.2.1)
 
 - Equations: a stacked fraction is read as its pieces, and a font that stores "(" as another character is read as
   that character by every text reader alike (OCR engines can't read stacked equations either, so nothing contradicts
