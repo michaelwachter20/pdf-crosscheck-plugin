@@ -291,4 +291,6 @@ def execute(plan: Plan, work, copy, digest: str, use_cache: bool = True, say=pri
         thread.join()
     over.set()
     teller.join()
-    return results
+    # In the registry's order, not the one they happened to end in: a tie in the vote goes to the first, so the same PDF
+    # came out a little different from one reading to the next.
+    return {name: results[name] for name in ENGINES if name in results}

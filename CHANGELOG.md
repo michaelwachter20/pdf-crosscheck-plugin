@@ -18,6 +18,8 @@
   numbers and units written as formulas come out as text ("3/4", "ft²"). A page whose answer reached the model's limit
   says so: the end of it is missing from that reading.
 
+- **The same PDF comes out the same every time.** A tie in the vote went to whichever engine happened to end first.
+
 **Commands**
 
 - `read` checks the output folder against every PDF's folder before it reads any.

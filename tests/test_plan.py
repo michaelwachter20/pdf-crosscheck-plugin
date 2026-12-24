@@ -116,6 +116,25 @@ class PicturesFirstTest(unittest.TestCase):
         self.assertGreater(when["start onnxtr"], when["drawn"], "the OCR engine started once they were drawn")
 
 
+class OrderTest(unittest.TestCase):
+    def test_the_vote_doesnt_depend_on_which_engine_ends_first(self):
+        """Ties go to the first engine: in the order they ended, a PDF read twice came out differently."""
+        import time
+
+        from pdf_crosscheck.model import EngineResult
+
+        names = ["pdfplumber", "pypdf", "pypdfium2"]
+        for last in names:
+            def read(engine, *_a, **_k):
+                time.sleep(0.2 if engine.name == last else 0)
+                return EngineResult(engine.name, "1")
+
+            with mock.patch.object(plan.runner, "run_engine", side_effect=read):
+                got = plan.execute(plan.make(names, pages(1, "text"), here=BIG), Path("."), Path("x.pdf"), "d",
+                                   say=lambda _line: None)
+            self.assertEqual(list(got), [n for n in plan.ENGINES if n in names], f"{last} ended last")
+
+
 class StatusTest(unittest.TestCase):
     def test_reading_says_what_is_reading_and_how_far(self):
         """The bar at the bottom of Project Analyzer's window only moved, with "Read PDFs thoroughly..." beside it, for
@@ -305,6 +324,10 @@ class EngineTicksTest(unittest.TestCase):
             self.assertIsNone(cli.kept_reading(Path(cache), "abc", "rapidocr"))
 
     def test_check_this_computer(self):
+        from pdf_crosscheck import gpu
+
+        # No video card, whatever the computer running the tests has: with room on one, the AI model isn't left out.
+        self.enterContext(mock.patch.object(gpu, "best", return_value=None))
         laptop = self.answer("--suggest", Machine(6.8, 1.8, 12, ""))
         self.assertIn("tesseract", laptop["tick"])
         self.assertNotIn("paddleocr-vl", laptop["tick"], "an AI model needing more memory free than there is now")
