@@ -8,8 +8,9 @@
   text there vanished without a mark, even when two of three had read it. Now it's in the document when enough of
   them read it, and marked and in the review when they don't.
 - **The AI model alone no longer decides a number unmarked.** Its vote weighs 3 on a scan, so against one other reader
-  "13+15" beat "13+75" with no mark. A number, a sign or a "not" that only one family read so is marked. (Not yet
-  scored on the bench: more marks are expected, not other words.)
+  "13+15" beat "13+75" with no mark. A number, a sign or a "not" that only one family read so is marked.
+  On the bench: the same words (91.4% right with the AI model, 5 important ones unmarked, before and after) and 4 more
+  marks over 12 PDFs.
 - **Words lie where they are on turned and cropped pages.** On a page turned in the PDF (`/Rotate`), one whose sheet
   doesn't start at 0, 0, or one with an off-centre crop box, several readers' words were placed elsewhere, so they
   were lined up with the wrong ones and pictures' text was taken for the page's (`frames.py`). Tabula's tables on a
